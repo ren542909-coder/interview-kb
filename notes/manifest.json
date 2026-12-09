@@ -23,6 +23,20 @@
       "path": "notes/LLM/2026-12-09-qwen35-9b-grpo-gsm8k-speedup.md"
     },
     {
+      "id": "2026-12-09-cuda-graph-settings",
+      "title": "cuda graph的设置",
+      "date": "2026-12-09",
+      "updated": "",
+      "category": "系统与工程",
+      "tags": [
+        "CUDA Graph",
+        "SGLang",
+        "算子调度",
+        "推理加速"
+      ],
+      "path": "notes/系统与工程/2026-12-09-cuda-graph-settings.md"
+    },
+    {
       "id": "2026-12-08-chat-template",
       "title": "chat_template 多轮对话与工具调用拼接原理",
       "date": "2026-12-08",
