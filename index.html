@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Interview Notes</title>
+  <link rel="stylesheet" href="style.css" />
+  <script defer src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <button id="backBtn" class="icon-btn back-btn" aria-label="返回列表" hidden>← 目录</button>
+      <a class="brand" href="#/">Interview Notes</a>
+    </div>
+    <div class="topbar-right">
+      <input
+        id="searchInput"
+        class="search-input"
+        type="search"
+        placeholder="搜索标题 / 标签..."
+        autocomplete="off"
+      />
+      <button id="aiToggle" class="icon-btn" aria-label="打开 Gemini 助手" title="问 Gemini">
+        ✦ Gemini
+      </button>
+      <button id="themeToggle" class="icon-btn" aria-label="切换浅色或深色主题" title="切换浅/深色">
+        <span id="themeIcon">🌙</span>
+      </button>
+    </div>
+  </header>
+
+  <nav class="filter-bar" aria-label="分类筛选">
+    <div id="categoryTabs" class="category-tabs"></div>
+    <div id="activeTagWrap" class="active-tag-wrap" hidden>
+      <span id="activeTagLabel" class="active-tag"></span>
+      <button id="clearTagBtn" class="clear-tag-btn" aria-label="清除标签筛选">×</button>
+    </div>
+  </nav>
+
+  <main class="layout" id="layout">
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-meta">
+        <span id="noteCount">0 篇笔记</span>
+      </div>
+      <ul id="noteList" class="note-list"></ul>
+    </aside>
+
+    <section class="reader" id="reader">
+      <div id="readerEmpty" class="reader-empty">
+        <p>选择左侧一篇笔记开始阅读。</p>
+      </div>
+      <article id="article" class="article" hidden>
+        <header class="article-header">
+          <div class="article-meta">
+            <span id="articleCategory" class="badge"></span>
+            <time id="articleDate"></time>
+          </div>
+          <h1 id="articleTitle"></h1>
+          <div id="articleTags" class="tag-row"></div>
+        </header>
+        <div id="articleBody" class="markdown-body"></div>
+      </article>
+    </section>
+  </main>
+
+  <div id="aiBackdrop" class="ai-backdrop" hidden></div>
+  <aside id="aiDrawer" class="ai-drawer" aria-label="Gemini 对话助手" hidden>
+    <header class="ai-header">
+      <div class="ai-title">✦ Gemini 助手</div>
+      <div class="ai-header-actions">
+        <button id="aiSettingsBtn" class="icon-btn ai-sm-btn" title="API 设置">设置</button>
+        <button id="aiClearBtn" class="icon-btn ai-sm-btn" title="清空当前对话">清空</button>
+        <button id="aiCloseBtn" class="icon-btn ai-sm-btn" aria-label="关闭">×</button>
+      </div>
+    </header>
+
+    <section id="aiSettings" class="ai-settings" hidden>
+      <label class="ai-field">
+        <span>Gemini API Key</span>
+        <input id="aiKeyInput" type="password" placeholder="粘贴你的 AIza... Key" autocomplete="off" />
+      </label>
+      <label class="ai-field">
+        <span>模型名称</span>
+        <input id="aiModelInput" list="geminiModels" placeholder="gemini-2.5-flash" />
+        <datalist id="geminiModels">
+          <option value="gemini-2.5-flash"></option>
+          <option value="gemini-2.5-pro"></option>
+          <option value="gemini-2.0-flash"></option>
+        </datalist>
+      </label>
+      <div class="ai-settings-actions">
+        <button id="aiSaveKeyBtn" class="ai-primary-btn">保存</button>
+        <button id="aiRemoveKeyBtn" class="icon-btn ai-sm-btn">清除 Key</button>
+      </div>
+      <p class="ai-hint">API Key 仅保存在当前浏览器本地（localStorage），不会写入代码或上传 GitHub。</p>
+    </section>
+
+    <div class="ai-context-bar">
+      <label class="ai-checkbox">
+        <input id="aiIncludeNote" type="checkbox" checked />
+        <span>带入当前笔记：<strong id="aiContextTitle">未选择笔记</strong></span>
+      </label>
+    </div>
+
+    <div id="aiMessages" class="ai-messages"></div>
+
+    <div class="ai-quick-prompts">
+      <button class="ai-chip" data-prompt="针对这篇笔记，举一个更直观的例子帮我加深理解。">举个例子</button>
+      <button class="ai-chip" data-prompt="请模拟面试官，基于这篇笔记给我出 2 道由浅入深的追问题（先别给答案）。">模拟追问</button>
+      <button class="ai-chip" data-prompt="请帮我把这篇笔记压缩成面试时 30 秒内能流畅说出来的口述版。">30 秒口述</button>
+    </div>
+
+    <form id="aiForm" class="ai-form">
+      <textarea
+        id="aiInput"
+        class="ai-input"
+        rows="2"
+        placeholder="输入你的问题（Enter 发送，Shift+Enter 换行）..."
+      ></textarea>
+      <button id="aiSendBtn" class="ai-primary-btn" type="submit">发送</button>
+    </form>
+  </aside>
+</body>
+</html>

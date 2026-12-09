@@ -1,0 +1,23 @@
+{
+  "categories": [
+    "传统算法",
+    "LLM",
+    "系统与工程",
+    "基础"
+  ],
+  "notes": [
+    {
+      "id": "2026-12-08-chat-template",
+      "title": "chat_template 多轮对话与工具调用拼接原理",
+      "date": "2026-12-08",
+      "updated": "",
+      "category": "LLM",
+      "tags": [
+        "chat_template",
+        "Tool Call",
+        "SFT"
+      ],
+      "path": "notes/LLM/2026-12-08-chat-template.md"
+    }
+  ]
+}
