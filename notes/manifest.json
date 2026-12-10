@@ -7,6 +7,19 @@
   ],
   "notes": [
     {
+      "id": "2026-12-10-python-basics-llm-rl",
+      "title": "Python 基础语法学习笔记：面向 LLM RL 算法工程",
+      "date": "2026-12-10",
+      "updated": "",
+      "category": "基础",
+      "tags": [
+        "Python",
+        "LLM RL",
+        "基础语法"
+      ],
+      "path": "notes/基础/2026-12-10-python-basics-llm-rl.md"
+    },
+    {
       "id": "2026-12-09-qwen35-9b-grpo-gsm8k-speedup",
       "title": "Qwen3.5-9B 在 GSM8K 上的全参数 GRPO 提速复盘",
       "date": "2026-12-09",
