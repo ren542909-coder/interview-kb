@@ -7,6 +7,22 @@
   ],
   "notes": [
     {
+      "id": "2026-12-11-slime-exp-1",
+      "title": "slime经验一",
+      "date": "2026-12-11",
+      "updated": "",
+      "category": "LLM",
+      "tags": [
+        "GRPO",
+        "SGLang",
+        "Colocate",
+        "CUDA Graph",
+        "Importance Sampling",
+        "Clip"
+      ],
+      "path": "notes/LLM/2026-12-11-slime-exp-1.md"
+    },
+    {
       "id": "2026-12-10-python-basics-llm-rl",
       "title": "Python 基础语法学习笔记：面向 LLM RL 算法工程",
       "date": "2026-12-10",
