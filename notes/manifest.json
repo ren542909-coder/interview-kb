@@ -7,6 +7,21 @@
   ],
   "notes": [
     {
+      "id": "2026-12-15-post-training-experience",
+      "title": "后训练经验",
+      "date": "2026-12-15",
+      "updated": "",
+      "category": "LLM",
+      "tags": [
+        "后训练",
+        "GRPO",
+        "蒸馏",
+        "OOD",
+        "GQA"
+      ],
+      "path": "notes/LLM/2026-12-15-post-training-experience.md"
+    },
+    {
       "id": "2026-12-14-train-infer-optimization",
       "title": "训练推理优化",
       "date": "2026-12-14",
