@@ -22,6 +22,21 @@
       "path": "notes/系统与工程/2026-12-14-train-infer-optimization.md"
     },
     {
+      "id": "2026-12-14-grpo-oom-and-flash-attention",
+      "title": "GRPO 显存排障与 FlashAttention 原理",
+      "date": "2026-12-14",
+      "updated": "",
+      "category": "LLM",
+      "tags": [
+        "GRPO",
+        "显存优化",
+        "FlashAttention",
+        "Recompute",
+        "后训练面试"
+      ],
+      "path": "notes/LLM/2026-12-14-grpo-oom-and-flash-attention.md"
+    },
+    {
       "id": "2026-12-11-slime-exp-1",
       "title": "slime经验一",
       "date": "2026-12-11",
