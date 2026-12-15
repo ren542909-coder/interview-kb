@@ -22,6 +22,21 @@
       "path": "notes/LLM/2026-12-15-post-training-experience.md"
     },
     {
+      "id": "2026-12-15-grpo-data-processing-experience",
+      "title": "grpo训练过程中数据处理经验",
+      "date": "2026-12-15",
+      "updated": "",
+      "category": "LLM",
+      "tags": [
+        "GRPO",
+        "Reward Hacking",
+        "数据清洗",
+        "KL惩罚",
+        "指令遵循"
+      ],
+      "path": "notes/LLM/2026-12-15-grpo-data-processing-experience.md"
+    },
+    {
       "id": "2026-12-14-train-infer-optimization",
       "title": "训练推理优化",
       "date": "2026-12-14",
