@@ -7,6 +7,21 @@
   ],
   "notes": [
     {
+      "id": "2026-12-16-memory-transfer-and-cot",
+      "title": "传输",
+      "date": "2026-12-16",
+      "updated": "",
+      "category": "系统与工程",
+      "tags": [
+        "GRPO",
+        "CoT",
+        "显存管理",
+        "GPU存储层级",
+        "PCIe与NVLink"
+      ],
+      "path": "notes/系统与工程/2026-12-16-memory-transfer-and-cot.md"
+    },
+    {
       "id": "2026-12-15-post-training-experience",
       "title": "后训练经验",
       "date": "2026-12-15",
