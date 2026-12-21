@@ -7,6 +7,21 @@
   ],
   "notes": [
     {
+      "id": "2026-12-21-grpo-experience",
+      "title": "grpo经验",
+      "date": "2026-12-21",
+      "updated": "",
+      "category": "LLM",
+      "tags": [
+        "GRPO",
+        "reward",
+        "advantage",
+        "log_probs",
+        "policy_loss"
+      ],
+      "path": "notes/LLM/2026-12-21-grpo-experience.md"
+    },
+    {
       "id": "2026-12-16-memory-transfer-and-cot",
       "title": "传输",
       "date": "2026-12-16",
