@@ -1,6 +1,7 @@
 ---
 title: "Python 基础语法学习笔记：面向 LLM RL 算法工程"
 date: 2026-12-10
+updated: 2026-12-22
 category: 基础
 tags: [Python, LLM RL, 基础语法]
 ---
@@ -1263,3 +1264,11 @@ print(metrics["average_reward"])
 8. Distributed Training：初步理解 DDP、FSDP 和多卡训练。
 
 最终目标：能够把 Python 基础语法与 PyTorch 结合起来，独立写出一个简化的 GRPO 训练流程，并逐步读懂 verl 和 slime 的核心代码。
+
+---
+
+### 高频面试追问（大模型后训练｜算法工程手撕向）
+1. **`[延伸追问]` 在写 RL Verifier 或大数据清洗脚本时，为什么常用生成器（`yield`）流式读 JSONL？**
+   - **答题抓手**：训练集动辄几十万条甚至上百 GB，一次性 `json.load` 读进列表会撑爆内存；用 `with open(...)` 逐行 `yield json.loads(line)` 实现 $O(1)$ 内存流式处理，配合 `multiprocessing` 做 CPU 规则过滤（如空壳探针十几秒扫完 9.5 万条）。
+2. **`[面经高频]` 手写正则抽取模型回答里的答案（如 `\boxed{...}` 或 `#### 42`）时，怎么处理多次匹配与异常格式？**
+   - **答题抓手**：优先先剥离 `<think>...</think>`，用 `re.findall` 取**最后一个匹配**（避免把思考过程里的中间数字当最终答案），并用 `try/except (ValueError, TypeError)` 捕获非法数值转换，保证单个坏样本不打崩整个 RL 训练循环。

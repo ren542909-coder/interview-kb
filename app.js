@@ -152,7 +152,13 @@
         return false;
       }
       if (!q) return true;
-      const haystack = [note.title, note.category, note.date, ...(note.tags || [])]
+      const haystack = [
+        note.title,
+        note.category,
+        note.date,
+        ...(note.tags || []),
+        ...(note.headings || []),
+      ]
         .join(" ")
         .toLowerCase();
       return haystack.includes(q);

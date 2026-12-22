@@ -1,6 +1,7 @@
 ---
 title: Qwen3.5-9B 在 GSM8K 上的全参数 GRPO 提速复盘
 date: 2026-12-09
+updated: 2026-12-22
 category: LLM
 tags: [Qwen3.5, GRPO, GSM8K, SGLang, Megatron, CUDA Graph]
 ---
@@ -43,3 +44,11 @@ A 组平均每轮 95.8 秒，包括采样 24.78 秒、`actor_train` 31.40 秒、
 ### 复核位置
 
 A68 的 `/root/autodl-tmp/outputs/` 下依次保留了 `qwen35-9b-graph64-20261127-132535`、`qwen35-9b-A-20261127-141402`、`qwen35-9b-A6144-20261127-144147` 三组归档。各组的 `comparison.txt`、`config.diff` 和 `logs/train.log` 可用于复核逐轮结果与实际参数。
+
+---
+
+### 高频面试追问（大模型后训练｜字节 / 小红书 / 快手方向）
+1. **`[延伸追问]` 在 9B 提速复盘里把 `--max-tokens-per-gpu` 从 `4096` 提到 `6144` 后训练吞吐涨了，为什么最终反而放弃了 `6144`？**
+   - **答题抓手**：端到端视角看 `actor_train` 虽快了 `2.89s`，但整轮总耗时只省 `0.6s`（中位数 92s 没变），因为瓶颈已经转移到 `offload+wake_up`（`34.41s` 占 36%）；却把显存峰值推到 `92.47 / 96 GiB` 只剩 2.5 GiB 余量，长尾一波动就 OOM，典型的 ROI 极低优化。
+2. **`[面经高频]` 如果给你一套 9B/70B 的 GRPO 训练任务，端到端耗时拆分后你会怎么按优先级做提速？**
+   - **答题抓手**：先做 Profiling 拆出 `rollout / actor_train / offload+wake_up / update_weights / eval` 五段占比，永远先打最大瓶颈：Rollout 慢先看引擎拓扑（能 1 卡 1 引擎绝不用 TP）与 CUDA Graph 命中率；Train 慢看动态 batch 与通信；Colocate 切换占比超 30% 时评估增大单轮 rollout 量摊薄切换或转向训推分离。

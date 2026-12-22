@@ -13,6 +13,25 @@ MANIFEST_PATH = NOTES_DIR / "manifest.json"
 CATEGORIES = ["传统算法", "LLM", "系统与工程", "基础"]
 
 FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---\s*(?:\n|$)", re.DOTALL)
+H3_RE = re.compile(r"^###\s+(.+?)\s*$")
+FENCE_RE = re.compile(r"^\s*```")
+
+
+def extract_h3_headings(text: str) -> list[str]:
+    """Extract top-level ### section headings outside fenced code blocks."""
+    body = FRONTMATTER_RE.sub("", text, count=1)
+    headings: list[str] = []
+    in_fence = False
+    for line in body.splitlines():
+        if FENCE_RE.match(line):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        m = H3_RE.match(line)
+        if m:
+            headings.append(m.group(1).strip())
+    return headings
 
 
 def parse_frontmatter(text: str) -> dict[str, object]:
@@ -54,7 +73,9 @@ def main() -> None:
     entries: list[dict[str, object]] = []
     for md_path in sorted(NOTES_DIR.rglob("*.md")):
         rel_path = md_path.relative_to(ROOT).as_posix()
-        meta = parse_frontmatter(md_path.read_text(encoding="utf-8"))
+        raw_text = md_path.read_text(encoding="utf-8")
+        meta = parse_frontmatter(raw_text)
+        headings = extract_h3_headings(raw_text)
         folder_cat = md_path.parent.name
         category = str(meta.get("category") or folder_cat)
         date_str = str(meta.get("date") or "")
@@ -69,6 +90,7 @@ def main() -> None:
                 "updated": updated_str,
                 "category": category,
                 "tags": tags,
+                "headings": headings,
                 "path": rel_path,
             }
         )

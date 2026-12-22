@@ -1,0 +1,100 @@
+---
+title: 训推一体分布式架构、Colocate 权重同步与 GPU 存储层级
+date: 2026-12-22
+category: 系统与工程
+tags: [SGLang, Megatron, Colocate, 权重同步, GQA, PCIe与NVLink, GPU存储层级, 并发监控]
+---
+
+### Q1：推理引擎（SGLang Engine）负责做什么？DP / TP / PP 的区别是什么？为什么一般 1 卡 1 引擎最快？
+- **要点**：
+  - **SGLangEngine 职责**：负责 Rollout 采样与 Eval 评测，维护权重、KV Cache/状态池、CUDA Graph、continuous batching、输出 `rollout_log_probs`，每轮通过 `update_weights` 接收 Megatron 新权重，在 `--colocate` 下训练时释放显存让位。
+  - **DP / TP / PP 区别**：
+    - **DP（数据并行）**：每份副本存完整模型，各自处理不同数据；
+    - **TP（张量并行）**：把**同一层**权重切到多卡同时算，层内频繁 AllReduce；
+    - **PP（流水线并行）**：把**不同层**切到不同卡接力传递（PP 不是 TP）。
+  - **“多卡一引擎” vs TP**：`--rollout-num-gpus-per-engine N` 是资源分组方式，对稠密模型默认等价于该引擎内部 `TP=N`（超大 MoE 还可组合 TP+EP/DP Attention/PP）。
+  - **为什么 RL 吞吐优先选 1 卡 1 引擎（纯 DP）**：只要单卡装得下模型且 KV 充裕，纯 DP 零跨卡通信、吞吐近似线性扩展；多卡 TP 在 PCIe 无 NVLink 机器上层内 AllReduce 延迟远大于切分收益。仅当单卡装不下模型/KV（如 27B/70B）或有 NVLink 且需压低 16k–32k 超长 CoT 单条延迟时才用多卡一引擎。
+- **例子**：
+  - `4×RTX 4090 D (48 GB, PCIe, NCCL_P2P_DISABLE=1)` 跑 `Qwen3.5-0.8B`（权重 ~1.6 GB）：推理用 `--rollout-num-gpus-per-engine 1`（`4 引擎 DP=4 × TP=1`），训练用 Megatron `DP=4 × TP=1 × PP=1 × CP=1`。
+
+---
+
+### Q2：GQA 为什么在 `num_query_groups=2` 时不能设 `TP=4`？（含完整张量推演与 PyTorch 代码）
+- **要点**：
+  - TP 在 Attention 层按头均分 Q/K/V 权重，强制要求 `num_attention_heads % TP == 0` 且 `num_query_groups % TP == 0`。
+  - 当 `n_q=8, n_kv=2` 时：`TP=2` 每卡分 `4Q + 1KV` 刚好整除；`TP=4` 时 `2 ÷ 4 = 0.5` 无法均分（Megatron 直接报错；推理侧即使强行复制 KV 头也会浪费一半 KV Cache 且平添 AllReduce 延迟）。
+  - **GQA 核心**：介于 MHA（`n_kv=n_q`）与 MQA（`n_kv=1`）之间，每 `n_q / n_kv` 个 Q 头共享 1 组 K/V 头，大幅省 KV Cache 且几乎不掉点。
+- **例子**：
+  - 模拟 `B=1, L=4, D=1024, d_h=128, n_q=8, n_kv=2`（每 4 个 Q 头共享 1 组 K/V）：
+    1. 输入 `X: [1, 4, 1024]` → 投影 `Q: [1, 4, 1024]`（8 头）、`K, V: [1, 4, 256]`（2 头，**KV Cache 直省 75%**）；
+    2. 切头加 RoPE：`Q: [1, 8, 4, 128]`，`K, V: [1, 2, 4, 128]`；
+    3. `Q0~Q3` 共享 `K0/V0`，`Q4~Q7` 共享 `K1/V1`（FlashAttention 内核按 `q_head // 4` 索引，免物理复制），同组不同 Q 头注意力权重仍独立；
+    4. `Scores: [1, 8, 4, 4]` → Causal Mask + Softmax → 乘 V 得 `[1, 8, 4, 128]` → 拼回 `[1, 4, 1024]` 过 `W_O`。
+  ```python
+  groups = n_q // n_kv
+  k_exp = k.repeat_interleave(groups, dim=1)  # [B, n_q, L, d_h]
+  v_exp = v.repeat_interleave(groups, dim=1)
+  scores = torch.matmul(q, k_exp.transpose(-2, -1)) / (d_h ** 0.5)
+  causal_mask = torch.triu(torch.ones(L, L, device=q.device, dtype=torch.bool), diagonal=1)
+  weights = torch.softmax(scores.masked_fill(causal_mask, float("-inf")), dim=-1)
+  out = torch.matmul(weights, v_exp).transpose(1, 2).contiguous().view(B, L, n_q * d_h)
+  ```
+
+---
+
+### Q3：Colocate（共置）和训推分离架构怎么选？权重怎么同步？GPU 显存和 Host RAM 里分别存什么？
+- **要点**：
+  - **Colocate vs 分离**：
+    - **Colocate**：SGLang 与 Megatron 共用全部 GPU 串行分时复用（Rollout → SGLang `offload` → Megatron `wake_up` 训练 → `update_weights`）。卡少时吃满全部 GPU、无空转；代价是每轮有数秒 CPU↔GPU 切换开销且只能同步。
+    - **Disaggregated（分离）**：推理卡池与训练卡池隔离、零 offload、支持异步流水线；卡少时同步拆卡易出现快侧空转，通常 **16/32 卡以上**才显优势。
+  - **权重同步机制（绝不走磁盘）**：
+    1. 按层/bucket 流式聚合与 Resharding（适配两侧 TP/PP 与权重命名）；
+    2. Colocate 同卡走 **CUDA IPC 句柄**（`/update_weights_from_tensor`）显存直传；分离跨卡/跨机走专用 **NCCL 通信组**广播；
+    3. 同步前必须暂停生成并 **`flush_cache`** 清空旧权重 KV Cache，防新旧混用；
+    4. 校验手段：盯 `train_rollout_logprob_abs_diff`（正常 `~0.01–0.02`，同步错位会瞬间飙升），调试期可开 `--check-weight-update-equal`。
+  - **4 卡 Colocate 存储清单**：
+    - **GPU 显存（48 GB/卡，动态切换）**：
+      - 推理期：0.8B bf16 权重（~1.6 GB）+ KV/Mamba 静态池（`mem_fraction_static=0.5`, ~22 GB）+ CUDA Graph（`max_bs=72`, ~0.43 GB）+ 临时缓冲；
+      - 训练期：Actor bf16 权重 + FP32 主权重/梯度/Adam 状态（DP=4 切分）+ Ref 权重（~1.6 GB）+ 激活值与 6 层 `unfused` mask + 分块词表 logits（`chunk=1024`, ~1 GB）。
+    - **Host RAM（360 GB）**：`sleep` 卸载的 Megatron 权重与 Adam 状态、Ray Object Store（跨进程传递样本/log_probs/reward）、数据集/规则校验器（`IFBench`/`open-instruct`/`nltk_data`）与 Checkpoint 导出缓冲。
+- **例子**：
+  - 4×4090 D 实测：0.8B `update_weights`（CUDA IPC）仅 **~0.45–0.5s**，`sleep (~3.3s) + wake_up (~1.6s) + update_weights (~0.47s)` 整套切换约 **5.6s/轮**（占 `rbs=64` ~40s/轮的 ~14%）。
+  - 参数对比：共置 `--actor-num-nodes 1 --actor-num-gpus-per-node 4 --colocate`；分离（2+2）去掉 `--colocate` 设 `--actor-num-gpus-per-node 2 --rollout-num-gpus 2`。
+
+---
+
+### Q4：高并发/低并发怎么看？`full token usage`、`mamba usage`、KV Cache 满与 `#queue-req` 如何观测？
+- **要点**：
+  - **单引擎峰值并发估算**：`(rbs × n) / 引擎数`。低并发（1–16/引擎）Memory-bound、极依赖 CUDA Graph；中高并发（32–128/引擎）读一次权重服务多请求、吞吐高；过载并发出现 `#queue-req > 0`。
+  - **混合架构的双池占用（`HybridReqToTokenPool`）**：`Qwen3.5-0.8B` 有 6 层 Full Attention + 18 层 GDN 线性注意力：
+    - `full token usage = #full token / max_total_num_tokens`（6 层 KV Cache，含 RadixCache 前缀缓存）；
+    - `mamba usage = mamba num / 总状态槽位容量`（18 层 GDN 循环状态槽，**只按并发条数与前缀快照算，与序列长度无关**）。
+  - **KV Cache 打满与 Retract**：$\text{已用 KV}=\text{并发数}\times\text{均长}\times\text{单 token KV 体积}$。满了先触发 `#queue-req > 0`，再满则触发 **Retract（驱逐半成品 KV 回队列，重头 Prefill，吞吐暴跌）**。安全红线 **`< 0.85`**；应对为调大 `--sglang-mem-fraction-static`、降并发或加卡。
+  - **观测位置**：Rollout 期看 `$RUN_DIR/logs/train.log` 的 `Decode/Prefill batch` 行（线上看 Prometheus `/metrics`）及 TensorBoard 的 `perf/request/queue_time/*`；训练期看显存峰值、`perf/actor_train_time`、`perf/wait_time_ratio`、`grad_norm`、`entropy_loss`。
+- **例子**：
+  - 当前 `rbs=64, n=4, 4 引擎`：峰值并发 `64`（实测 `#running-req` 59，IFBench 75），长尾呈 `~60→30→16→8→1` 衰减；0.8B 6 层 Attention 48 GB 划一半存 `63 万` token，仅占 `3%–8%`（反而是 `mamba usage` 先到 `39%`），Decode `#queue-req=0`、`queue_time/mean 12–39ms`；换 14B 纯 Transformer（剩 ~10 GB ≈ `8 万` token）跑 32 并发长 CoT 到 `2,500` tok 即 100% 爆满。
+
+---
+
+### Q5：SRAM、HBM/GDDR、Host RAM 三级存储如何流动？PCIe 与 NVLink 有什么区别？
+- **要点**：
+  - **三级存储金字塔**：
+    - **SRAM（片上 Shared Memory/寄存器）**：SM 内部，KB–MB 级（4090 D `sm_89` 最大配置 100 KB / 可用 99 KB/SM；A100 164 KB；H100 228 KB），~20+ TB/s；
+    - **HBM / GDDR（显存，48 GB）**：~1–3 TB/s（4090 D GDDR6X ~1 TB/s）；
+    - **Host RAM（360 GB）**：经 PCIe 连接（~32–64 GB/s）。
+  - **单轮 GRPO 四阶段瓶颈**：① Prefill（显存↔SRAM）受 **FLOPS** 限制；② Decode（显存↔SRAM 反复搬权重/KV）受 **显存带宽 + CPU Launch** 限制；③ Colocate `sleep/wake_up`（Host RAM↔显存）受 **PCIe 带宽**限制（~5s/轮）；④ Megatron 训练受 **SRAM/显存容量 + 卡间互联**限制，权重同步走显存内 **CUDA IPC**（~0.47s）。
+  - **PCIe vs NVLink**：PCIe 4.0 x16 双向约 `64 GB/s`（跨 NUMA 实测常 `10–25 GB/s`），适合 DP 不适合高频 AllReduce 的 TP；NVLink 专用直连（A100 `600 GB/s`、H100 `900 GB/s`，10–15 倍于 PCIe），适合大模型 TP/EP。
+- **例子**：
+  - 392/425 机 `4×RTX 4090 D` 为**纯 PCIe 无 NVLink**（40 系已取消 NVLink），`nvidia-smi topo -m` 呈 `NODE`（0↔1, 2↔3）与跨组 `SYS`，需设 `NCCL_P2P_DISABLE=1`，直接决定了推理用 4 个 1 卡 DP 引擎而非多卡 TP。
+
+---
+
+### 高频面试追问（大模型后训练｜字节 / 小红书 / 快手方向）
+1. **`[面经高频]` 在强化学习（PPO/GRPO）训推一体架构中，权重如何从训练侧（Megatron/FSDP）同步到推理侧（SGLang/vLLM）？遇到过什么坑？**
+   - **答题抓手**：绝不落盘，分桶 Resharding 对齐命名与 TP/PP 切分 → Colocate 走 CUDA IPC 零拷贝直传、分离架构走专用 NCCL 组广播 → 同步前必须 `pause` + `flush_cache` 清旧 KV → 用 `train_rollout_logprob_abs_diff`（正常 `~0.01–0.02`）与 `--check-weight-update-equal` 验证无静默错位。
+2. **`[面经高频]` SGLang 的 RadixAttention 是怎么加速 RL Rollout 的？KV Cache 满载会发生什么？**
+   - **答题抓手**：用基数树管理 KV Cache 自动复用共享前缀（同 prompt 采样 $n$ 条回答或系统提示词只做一次 Prefill）；KV 逼近 100% 时会先排队再触发 Retract 驱逐重算导致吞吐雪崩，需控水位 `<0.85`。
+3. **`[面经高频]` 为什么主流模型都用 GQA？KV Cache 显存怎么估算？GQA 对张量并行（TP）有什么约束？**
+   - **答题抓手**：单 token KV（BF16）$= 2 \times L_{\text{layers}} \times n_{\text{kv}} \times d_h \times 2\text{ B}$；GQA 将 $n_{\text{kv}}$ 降到 $n_q$ 的 $1/4\sim 1/8$（如 `8→2` 省 75% KV Cache）；但 TP 必须整除 $n_{\text{kv}}$（`n_kv=2` 不能设 `TP=4`）。
+4. **`[延伸追问]` 卡数从 4 卡扩展到 32/64 卡时，你会把 Colocate 切成分离异步架构吗？怎么权衡？**
+   - **答题抓手**：4 卡下同步 Colocate 吃满全卡（切换仅占 ~14%）；到 32/64 卡大模型时，长尾 rollout 让全集群空等且 PCIe offload 耗时大增（如 9B 机器上 `offload+wake_up` 已占 36%），此时拆成训推分离 + one-step 异步（配合 `--use-rollout-logprobs` / TIS）收益远大于切换开销。

@@ -395,3 +395,13 @@ MoE 让这个 token 跳过 Expert 2。LoRA 让 Expert 1 和 3 的原始权重免
 | MoE 模型 LoRA GRPO | 是 | 是 |
 
 **总结**　判断一个 token 经过哪些专家，查看 Router 的选择。判断哪些参数会更新，查看哪些参数开启了梯度计算并交给优化器管理。
+
+---
+
+### 高频面试追问（大模型后训练｜字节 / 小红书 / 快手方向）
+1. **`[面经高频]` LoRA 为什么把 $A$ 高斯初始化、$B$ 全零初始化？如果反过来或者都初始化为 0 会怎样？**
+   - **答题抓手**：$B=0$ 保证初始 $\Delta W = BA = 0$，不破坏预训练起点；若都为 0，反向梯度 $\partial L/\partial A = B^T G = 0$、$\partial L/\partial B = G A^T = 0$ 会完全对称死锁学不动；若反过来 $A=0, B\sim\mathcal{N}$，理论上同样满足初始为 0 且可打破对称，但在常规实现中习惯让投影升维矩阵 $B$ 为 0。
+2. **`[面经高频]` 为什么很多场景说“SFT 用 LoRA 够用，但 RL（GRPO）或复杂推理往往优先全参”？LoRA 的 `rank` 和 `alpha` 怎么调？**
+   - **答题抓手**：LoRA 表达受低秩子空间约束，在分布变化大的长推理/复杂多约束 RL 上容易上限不足或收敛慢（但在算力受限或防灾难性遗忘的垂直 SFT 上很实用）；`alpha/r` 等价于旁路学习率缩放，通常固定 `r=16/32`、`alpha=r` 或 `2r` 即可。
+3. **`[面经高频]` MoE 训练和推理最大的工程痛点分别是什么？怎么解决负载不均衡？**
+   - **答题抓手**：训练痛点是 **Routing Collapse（热门专家过载、冷门专家饿死）**与 **EP（专家并行）的 All-to-All 通信瓶颈**，靠 Auxiliary Load Balancing Loss 或 DeepSeek-V3 的无辅助损失动态偏置（Auxiliary-Loss-Free Balancing）解决；推理痛点是总参数全驻显存、小 batch 下严重 **Memory-bandwidth-bound**（读一堆权重只算少量 token），且 RL 场景下 MoE 训推路由不一致（Routing Replay / GSPO）易引起训练震荡。

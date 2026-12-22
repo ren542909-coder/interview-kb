@@ -1,6 +1,7 @@
 ---
 title: chat_template 多轮对话与工具调用拼接原理
 date: 2026-12-08
+updated: 2026-12-22
 category: LLM
 tags: [chat_template, Tool Call, SFT]
 ---
@@ -22,3 +23,8 @@ tags: [chat_template, Tool Call, SFT]
   <tool_response>{"temp": "18°C", "weather": "晴"}</tool_response><|im_end|>
   ```
 - **训练衔接**：SFT 只对 `<|im_start|>assistant\n` 到 `<|im_end|>\n` 之间算 loss，其余全 mask 为 `-100`。
+- **高频面试追问（大模型后训练｜字节 / 小红书 / 快手方向）**：
+  1. **`[面经高频]` 多轮 SFT 训练时 Loss Mask 怎么打？如果把 `user` 和 `tool_response` 也算进 Loss 会怎样？**
+     - **答题抓手**：只对 `<|im_start|>assistant\n` 到 `<|im_end|>\n` 计算交叉熵，其余（system / user / `<tool_response>`）全设 `-100`；否则模型会去拟合用户提问和外部工具返回值（甚至学会自己编造工具返回），严重损害指令遵循与多轮 Agent 稳定性。
+  2. **`[面经高频]` 训练一个支持 Tool Call 的模型，除了 `chat_template` 拼接，推理和 RL 阶段还有哪些常见坑？**
+     - **答题抓手**：① 训推模板必须 100% 对齐（特别是 `enable_thinking` 在 prompt 末尾是否自带 `<think>\n`——若带了则输出里没有开标签 `<think>`，RL reward 剥离思考块时必须兼容，否则会误把 CoT 当正文打分）；② 线上 Tool Call 易出非法 JSON，常用语法约束解码（Guided Decoding / SGLang Compressed FSM）兜底。
