@@ -7,6 +7,21 @@
   ],
   "notes": [
     {
+      "id": "2026-12-22-lora-and-moe",
+      "title": "LoRA 和 MoE 的原理与区别",
+      "date": "2026-12-22",
+      "updated": "",
+      "category": "LLM",
+      "tags": [
+        "LoRA",
+        "MoE",
+        "反向传播",
+        "显存分析",
+        "Adam"
+      ],
+      "path": "notes/LLM/2026-12-22-lora-and-moe.md"
+    },
+    {
       "id": "2026-12-11-slime-exp-1",
       "title": "slime经验一",
       "date": "2026-12-11",
