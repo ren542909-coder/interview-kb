@@ -104,12 +104,53 @@
     return html;
   }
 
+  function renderMath(tex, displayMode) {
+    if (window.katex && typeof window.katex.renderToString === "function") {
+      try {
+        return window.katex.renderToString(tex.trim(), {
+          displayMode,
+          throwOnError: false,
+          strict: false,
+        });
+      } catch (_) {}
+    }
+    return displayMode
+      ? `<pre><code>${escapeHtml(tex.trim())}</code></pre>`
+      : `<code>${escapeHtml(tex.trim())}</code>`;
+  }
+
   function renderMarkdown(md) {
     const body = md.replace(/^---\s*\n[\s\S]*?\n---\s*(?:\n|$)/, "");
-    if (window.marked && typeof window.marked.parse === "function") {
-      return window.marked.parse(body, { gfm: true, breaks: false });
-    }
-    return fallbackMarkdown(body);
+    const protectedCode = [];
+    const stashCode = (raw) => {
+      const idx = protectedCode.length;
+      protectedCode.push(raw);
+      return `CODEPLACEHOLDER${idx}END`;
+    };
+    let text = body.replace(/```[\s\S]*?```/g, stashCode);
+    text = text.replace(/`[^`\n]+`/g, stashCode);
+
+    const mathTokens = [];
+    const stashMath = (tex, displayMode) => {
+      const idx = mathTokens.length;
+      mathTokens.push({ tex, displayMode });
+      return `MATHPLACEHOLDER${idx}END`;
+    };
+    text = text.replace(/\$\$([\s\S]+?)\$\$/g, (_, tex) => stashMath(tex, true));
+    text = text.replace(/(^|[^\\])\$([^$\n]+?)\$/g, (_, prefix, tex) => `${prefix}${stashMath(tex, false)}`);
+
+    text = text.replace(/CODEPLACEHOLDER(\d+)END/g, (_, idx) => protectedCode[Number(idx)]);
+
+    let html =
+      window.marked && typeof window.marked.parse === "function"
+        ? window.marked.parse(text, { gfm: true, breaks: false })
+        : fallbackMarkdown(text);
+
+    html = html.replace(/MATHPLACEHOLDER(\d+)END/g, (_, idx) => {
+      const item = mathTokens[Number(idx)];
+      return renderMath(item.tex, item.displayMode);
+    });
+    return html;
   }
 
   function isMobile() {

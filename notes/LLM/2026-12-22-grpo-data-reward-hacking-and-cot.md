@@ -23,7 +23,7 @@ tags: [GRPO, Reward Hacking, 数据清洗, KL惩罚, 蒸馏, OOD, CoT, 指令遵
 - **要点**：
   - **GRPO 不是蒸馏**：纯 RLVR 全程只有学生模型自己生成 + 规则 Verifier 打标量分，没有教师模型。
   - **离线蒸馏（Offline Distillation）**：教师提前生成样本（常配合 Verifier 过滤）→ 学生离线 SFT。工程极简、训练快、适合冷启动；缺点是存在**分布偏移（Exposure Bias）**——训练看老师完美前缀，推理要顺自己可能写歪的前缀续写。
-  - **在线蒸馏（Online / On-Policy Distillation，如 GKD）**：学生自己在线 rollout → 在线教师对学生走过的每个 token 位置计算 $P_{\text{teacher}}$ 并做逐 token KL。无分布偏移、监督极稠密；缺点是全程需额外 GPU 常驻教师模型。
+  - **在线蒸馏（Online / On-Policy Distillation，如 GKD）**：学生自己在线 rollout → 在线教师对学生走过的每个 token 位置计算 `P_teacher` 并做逐 token KL。无分布偏移、监督极稠密；缺点是全程需额外 GPU 常驻教师模型。
   - **0.8B + 4×4090 D 实用路线**：先 Error Analysis → 用强模型做 **5,000–10,000 条薄弱难例离线定向蒸馏 SFT** → 再接改进版 GRPO/DAPO（Dynamic Sampling + 轻微 KL `0.001` + 精选子集 + `num_steps_per_rollout=2`）。
   - **ID vs OOD**：ID（In-Distribution）是与训练集同分布指标；OOD（Out-Of-Distribution）测试训练集未见过的新规则/新分布。
 - **例子**：
@@ -33,7 +33,7 @@ tags: [GRPO, Reward Hacking, 数据清洗, KL惩罚, 蒸馏, OOD, CoT, 指令遵
 
 ### Q3：`any_zero_std` 飙到 84.4% 是什么意思？为什么 `max_response_len` 与奖励设计（`k/n` vs `0/1`）都会触发它？
 - **要点**：
-  - **`zero_std`（零标准差）**：同题采样 $n=4$ 条回答拿了完全相同分数（全 `0.0`、全 `1.0` 或全 `0.5/0.67`），此时 $\text{std}(r)=0$ 且 $r_i - \text{mean}(r)=0$，4 条样本梯度全 0，算力纯空转。
+  - **`zero_std`（零标准差）**：同题采样 `n = 4` 条回答拿了完全相同分数（全 `0.0`、全 `1.0` 或全 `0.5/0.67`），此时 `std(r) = 0` 且 `rᵢ - mean(r) = 0`，4 条样本梯度全 0，算力纯空转。
   - **常见三大诱因**：
     1. **极短坍缩与熵下降**：Run 1 后期模型吐雷同短模板拿稳定分数，`any_zero_std` 从 Step 0–49 的 **`48.1%`** 飙到 Step 300–399 的 **`84.4%`**（每轮 64 组中 54 组无效；400 轮总计 `18,862 / 25,600 = 73.7%` 无效），IFBench 在 Step 250–400 停滞。
     2. **奖励过稀疏（纯 `0/1` strict）**：0.8B 初期多约束全过概率极低、易全 0 死锁，故训练用 `k/n` ratio 提供稠密梯度、评测坚持官方 strict `0/1`（但需防模型只挑简单约束刷分）。

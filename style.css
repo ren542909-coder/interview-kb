@@ -386,6 +386,14 @@ body {
   color: var(--text-muted);
 }
 
+.markdown-body .katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 4px 0;
+  margin: 12px 0;
+  -webkit-overflow-scrolling: touch;
+}
+
 @media (max-width: 820px) {
   .layout {
     grid-template-columns: 1fr;

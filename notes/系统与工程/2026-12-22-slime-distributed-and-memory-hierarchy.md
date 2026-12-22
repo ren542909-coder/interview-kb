@@ -69,7 +69,7 @@ tags: [SGLang, Megatron, Colocate, 权重同步, GQA, PCIe与NVLink, GPU存储�
   - **混合架构的双池占用（`HybridReqToTokenPool`）**：`Qwen3.5-0.8B` 有 6 层 Full Attention + 18 层 GDN 线性注意力：
     - `full token usage = #full token / max_total_num_tokens`（6 层 KV Cache，含 RadixCache 前缀缓存）；
     - `mamba usage = mamba num / 总状态槽位容量`（18 层 GDN 循环状态槽，**只按并发条数与前缀快照算，与序列长度无关**）。
-  - **KV Cache 打满与 Retract**：$\text{已用 KV}=\text{并发数}\times\text{均长}\times\text{单 token KV 体积}$。满了先触发 `#queue-req > 0`，再满则触发 **Retract（驱逐半成品 KV 回队列，重头 Prefill，吞吐暴跌）**。安全红线 **`< 0.85`**；应对为调大 `--sglang-mem-fraction-static`、降并发或加卡。
+  - **KV Cache 打满与 Retract**：`已用 KV = 并发数 × 平均序列长度 × 单 token KV 体积`。满了先触发 `#queue-req > 0`，再满则触发 **Retract（驱逐半成品 KV 回队列，重头 Prefill，吞吐暴跌）**。安全红线 **`< 0.85`**；应对为调大 `--sglang-mem-fraction-static`、降并发或加卡。
   - **观测位置**：Rollout 期看 `$RUN_DIR/logs/train.log` 的 `Decode/Prefill batch` 行（线上看 Prometheus `/metrics`）及 TensorBoard 的 `perf/request/queue_time/*`；训练期看显存峰值、`perf/actor_train_time`、`perf/wait_time_ratio`、`grad_norm`、`entropy_loss`。
 - **例子**：
   - 当前 `rbs=64, n=4, 4 引擎`：峰值并发 `64`（实测 `#running-req` 59，IFBench 75），长尾呈 `~60→30→16→8→1` 衰减；0.8B 6 层 Attention 48 GB 划一半存 `63 万` token，仅占 `3%–8%`（反而是 `mamba usage` 先到 `39%`），Decode `#queue-req=0`、`queue_time/mean 12–39ms`；换 14B 纯 Transformer（剩 ~10 GB ≈ `8 万` token）跑 32 并发长 CoT 到 `2,500` tok 即 100% 爆满。
@@ -93,8 +93,8 @@ tags: [SGLang, Megatron, Colocate, 权重同步, GQA, PCIe与NVLink, GPU存储�
 1. **`[面经高频]` 在强化学习（PPO/GRPO）训推一体架构中，权重如何从训练侧（Megatron/FSDP）同步到推理侧（SGLang/vLLM）？遇到过什么坑？**
    - **答题抓手**：绝不落盘，分桶 Resharding 对齐命名与 TP/PP 切分 → Colocate 走 CUDA IPC 零拷贝直传、分离架构走专用 NCCL 组广播 → 同步前必须 `pause` + `flush_cache` 清旧 KV → 用 `train_rollout_logprob_abs_diff`（正常 `~0.01–0.02`）与 `--check-weight-update-equal` 验证无静默错位。
 2. **`[面经高频]` SGLang 的 RadixAttention 是怎么加速 RL Rollout 的？KV Cache 满载会发生什么？**
-   - **答题抓手**：用基数树管理 KV Cache 自动复用共享前缀（同 prompt 采样 $n$ 条回答或系统提示词只做一次 Prefill）；KV 逼近 100% 时会先排队再触发 Retract 驱逐重算导致吞吐雪崩，需控水位 `<0.85`。
+   - **答题抓手**：用基数树管理 KV Cache 自动复用共享前缀（同 prompt 采样 `n` 条回答或系统提示词只做一次 Prefill）；KV 逼近 100% 时会先排队再触发 Retract 驱逐重算导致吞吐雪崩，需控水位 `<0.85`。
 3. **`[面经高频]` 为什么主流模型都用 GQA？KV Cache 显存怎么估算？GQA 对张量并行（TP）有什么约束？**
-   - **答题抓手**：单 token KV（BF16）$= 2 \times L_{\text{layers}} \times n_{\text{kv}} \times d_h \times 2\text{ B}$；GQA 将 $n_{\text{kv}}$ 降到 $n_q$ 的 $1/4\sim 1/8$（如 `8→2` 省 75% KV Cache）；但 TP 必须整除 $n_{\text{kv}}$（`n_kv=2` 不能设 `TP=4`）。
+   - **答题抓手**：单 token KV（BF16）= `2 × L_layers × n_kv × d_h × 2 B`；GQA 将 `n_kv` 降到 `n_q` 的 `1/4 ~ 1/8`（如 `8 → 2` 省 75% KV Cache）；但 TP 必须整除 `n_kv`（`n_kv = 2` 不能设 `TP = 4`）。
 4. **`[延伸追问]` 卡数从 4 卡扩展到 32/64 卡时，你会把 Colocate 切成分离异步架构吗？怎么权衡？**
    - **答题抓手**：4 卡下同步 Colocate 吃满全卡（切换仅占 ~14%）；到 32/64 卡大模型时，长尾 rollout 让全集群空等且 PCIe offload 耗时大增（如 9B 机器上 `offload+wake_up` 已占 36%），此时拆成训推分离 + one-step 异步（配合 `--use-rollout-logprobs` / TIS）收益远大于切换开销。
