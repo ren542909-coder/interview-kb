@@ -1,8 +1,9 @@
 ---
 title: 训推一体分布式架构、Colocate 权重同步与 GPU 存储层级
 date: 2026-12-22
+updated: 2026-12-22
 category: 系统与工程
-tags: [SGLang, Megatron, Colocate, 权重同步, GQA, PCIe与NVLink, GPU存储层级, 并发监控]
+tags: [SGLang, Megatron, Colocate, 权重同步, GQA, PCIe与NVLink, GPU存储层级, 并发监控, 显存估算]
 ---
 
 ### Q1：推理引擎（SGLang Engine）负责做什么？DP / TP / PP 的区别是什么？为什么一般 1 卡 1 引擎最快？
@@ -89,6 +90,31 @@ tags: [SGLang, Megatron, Colocate, 权重同步, GQA, PCIe与NVLink, GPU存储�
 
 ---
 
+### Q6：如何判断给定参数量的模型能否在指定 GPU 显存与主机内存上跑 RL 训推一体？
+- **要点**：
+  - **核心原则（`--colocate` 分时复用，峰值取大而非相加）**：Rollout 与训练交替上卡、不活跃方 offload 到 Host RAM，因此需分别核验三张账本：① 训练态单卡峰值显存 `≤ 单卡显存`；② 推理态单卡峰值显存 `≤ 单卡显存`；③ Host RAM `≥` 全部 offload 权重 + 优化器状态 + 运行缓冲。
+  - **账本 1：训练态单卡显存（最易 OOM）**：记参数量为 `P`，混合精度（BF16 权重 + FP32 梯度累积 + FP32 AdamW）的静态显存总计 **`18P` 字节**：
+    - BF16 权重 `2P` + FP32 梯度（`--accumulate-allreduce-grads-in-fp32`）`4P` + AdamW 状态（FP32 主权重 `4P` + 一阶矩 `m` `4P` + 二阶矩 `v` `4P`）`12P`；
+    - **并行切分（总卡数 `N = TP × DP`）**：不开分布式优化器时每卡需完整 `18P / TP`；开启 `--use-distributed-optimizer` 后优化器状态按总卡数均摊为 `12P / N`，单卡静态近似降至：
+      $$\text{Static}_{\text{per-GPU}} \approx \frac{2P + 4P_{\text{grad\_buf}}}{\text{TP}} + \frac{12P}{\text{TP} \times \text{DP}}$$
+      （PCIe 无 NVLink 机器优先 `TP=1 + 分布式优化器`，避免层内高频 AllReduce；显存仍紧再降 `--max-tokens-per-gpu` 或切 `TP=2`）；
+    - **动态显存与 Ref 模型**：开启全量重计算（`--recompute-granularity full --recompute-num-layers 1`）把激活压至 ~`2–4 GB`；大词表模型必须配 `--log-probs-chunk-size`（如 `1024/512`）避免 `T × V × 4 B` 的 logits 峰值爆炸（详见同目录 `2026-12-22-grpo-oom-and-flash-attention.md` 的 `Q1`/`Q2`）；Ref 模型只在算 `ref_log_probs` 时加载 BF16 权重（`2P`，无梯度与优化器），不与反向传播峰值叠加；再预留 `3–5 GB` CUDA 上下文与碎片余量。
+  - **账本 2：推理态单卡显存（SGLang Rollout）**：无梯度和优化器，只需 `BF16 权重 (2P / 引擎卡数) + KV Cache / GDN 状态池 + CUDA Graph`。按 `--sglang-mem-fraction-static` 划出静态池后，减去权重即为 KV/状态余量（GQA + 混合线性注意力极其省 KV）。
+  - **账本 3：Host RAM（CPU Offload）**：估算 `Megatron 分布式优化器与权重备份 + Ref 权重 + 各 SGLang 引擎权重副本 + Ray/系统缓冲`，确保留足余量。
+  - **经验口诀与实测校核**：开分布式优化器 + 全量重计算时，全参训练总显存粗估为 **`18P ~ 24P` 字节**；理论过关后务必用 `--num-rollout 2` 跑 2 步实测 `nvidia-smi` 峰值，同时核对数据盘能否装下训练 checkpoint（1 份含优化器 checkpoint 约 `16P–18P`）。
+- **例子**：
+  - **实算 `Qwen3.5-4B`（`scripts/models/qwen3.5-4B.sh`：`32` 层、`hidden_size=2560`、`num_query_groups=4`、`vocab_size=248320`，`P ≈ 4.2B`）在 `4×48 GB (192 GB) 4090 D + 360 GB RAM` 上跑 `--colocate` GRPO**：
+    1. **训练态**：不切分静态 `18P ≈ 75.6 GB/卡`（直套 0.8B 的 `TP=1` 无分布式优化器必 OOM）；开启 `--use-distributed-optimizer` 后：
+       - `TP=1, DP=4`：权重 `8.4 GB` + 优化器 `50.4 ÷ 4 = 12.6 GB` + 梯度缓冲（~`4–16 GB`）→ 静态 ~`25–30 GB`，叠加全量重计算激活（`2–4 GB`）+ 分块 logits（不切块 `4096 × 248320 × 4 B ≈ 4.07 GB` 反向翻倍，设 `chunk=1024/512` 锁在 `1–2 GB`）+ 碎片，单卡峰值约 **`34–40 GB / 48 GB`**（偏紧可降 `--max-tokens-per-gpu 2048`）；
+       - `TP=2, DP=2`：权重与梯度缓冲再减半，单卡峰值约 **`25–31 GB / 48 GB`**（余量充裕，代价是 PCIe 下 `TP=2` 通信变慢）。
+    2. **推理态（`--rollout-num-gpus-per-engine 1`）**：单卡权重仅 `8.4 GB`，设 `--sglang-mem-fraction-static 0.55–0.6`（`26–29 GB`）仍剩 `~18–20 GB` 给 KV Cache/GDN 状态，跑 2048/4096 序列绰绰有余。
+    3. **主机内存**：分布式优化器（~`50–67 GB`）+ Megatron/Ref 权重 + 4 个 SGLang 引擎备份（`4 × 8.4 ≈ 34 GB`）+ Ray/系统开销，总峰值约 **`110–150 GB << 360 GB`**。
+    4. **隐形卡点核对**：显存与内存均够用，但 1 份 4B Megatron checkpoint 约 `60–70 GB`，需提前确保数据盘剩余空间足够（425 机原剩 `49 GB`，需清旧 `checkpoints/` 腾出 `80 GB` 或扩容）。
+- **衔接点**：
+  - 与本篇 `Q3`（Colocate 内存清单定性盘点）及同目录 `2026-12-22-grpo-oom-and-flash-attention.md`（事后 OOM 排障、`full recompute`、`--log-probs-chunk-size`）形成“事前容量估算 → 架构切分 → 事后 OOM 排查”闭环。
+
+---
+
 ### 高频面试追问（大模型后训练｜字节 / 小红书 / 快手方向）
 1. **`[面经高频]` 在强化学习（PPO/GRPO）训推一体架构中，权重如何从训练侧（Megatron/FSDP）同步到推理侧（SGLang/vLLM）？遇到过什么坑？**
    - **答题抓手**：绝不落盘，分桶 Resharding 对齐命名与 TP/PP 切分 → Colocate 走 CUDA IPC 零拷贝直传、分离架构走专用 NCCL 组广播 → 同步前必须 `pause` + `flush_cache` 清旧 KV → 用 `train_rollout_logprob_abs_diff`（正常 `~0.01–0.02`）与 `--check-weight-update-equal` 验证无静默错位。
@@ -98,3 +124,9 @@ tags: [SGLang, Megatron, Colocate, 权重同步, GQA, PCIe与NVLink, GPU存储�
    - **答题抓手**：单 token KV（BF16）= `2 × L_layers × n_kv × d_h × 2 B`；GQA 将 `n_kv` 降到 `n_q` 的 `1/4 ~ 1/8`（如 `8 → 2` 省 75% KV Cache）；但 TP 必须整除 `n_kv`（`n_kv = 2` 不能设 `TP = 4`）。
 4. **`[延伸追问]` 卡数从 4 卡扩展到 32/64 卡时，你会把 Colocate 切成分离异步架构吗？怎么权衡？**
    - **答题抓手**：4 卡下同步 Colocate 吃满全卡（切换仅占 ~14%）；到 32/64 卡大模型时，长尾 rollout 让全集群空等且 PCIe offload 耗时大增（如 9B 机器上 `offload+wake_up` 已占 36%），此时拆成训推分离 + one-step 异步（配合 `--use-rollout-logprobs` / TIS）收益远大于切换开销。
+5. **`[面经高频]` 给你一个 4B/7B 模型和 4 × 48 GB（PCIe 无 NVLink）+ 360 GB 内存，如何现场估算全参 GRPO 训推一体能不能跑通？如果 OOM 按什么顺序排查与拆解？**
+   - **答题抓手**：按“训练态 `18P` 静态 + 激活/大词表 logits 动态”、“推理态 `2P` 权重 + KV Cache”、“Colocate Host RAM offload”三张账本分阶段算最大值；OOM 时先定阶段（加载权重 OOM → 上 TP/ZeRO-3；前向激活/logits OOM → 开全量重计算、缩 `max-tokens-per-gpu`、配 `--log-probs-chunk-size`；反向/优化器 OOM → 开分布式优化器或升 TP）。
+6. **`[面经高频]` 分布式优化器（ZeRO-1/2）与 TP 在显存切分和通信开销上有什么本质区别？在 PCIe 多卡跑 4B/7B 时怎么选？**
+   - **答题抓手**：分布式优化器/ZeRO-1·2 沿 DP 切分优化器状态（`12P/N`）和梯度，通信为每步一次 Reduce-Scatter / All-Gather，对低带宽 PCIe 友好；TP 切单层矩阵乘法（权重与激活同步减半），但每层前反向都要高频 AllReduce，强依赖 NVLink。因此 PCIe 4 卡跑 4B 优先 `TP=1, DP=4 + 分布式优化器`，单卡仍爆再退到 `TP=2, DP=2`。
+7. **`[延伸追问]` 为什么很多教程说混合精度静态显存是 `16P`，而实操 Megatron / `slime` 中常按 `18P` 算？GRPO 的 Ref 模型为什么不用再乘一份 `18P`？**
+   - **答题抓手**：差别在梯度精度——BF16 梯度占 `2P`（`2 + 2 + 12 = 16P`），而 Megatron/slime 开启 `--accumulate-allreduce-grads-in-fp32` 时 FP32 梯度占 `4P`（`2 + 4 + 12 = 18P`）；GRPO 的 Ref 模型全程冻结只做前向算 `ref_log_probs`，无梯度和优化器状态，且在 `slime` 中按需切换加载，仅占 `2P` 权重开销。

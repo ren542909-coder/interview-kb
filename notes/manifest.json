@@ -10,7 +10,7 @@
       "id": "2026-12-22-slime-distributed-and-memory-hierarchy",
       "title": "训推一体分布式架构、Colocate 权重同步与 GPU 存储层级",
       "date": "2026-12-22",
-      "updated": "",
+      "updated": "2026-12-22",
       "category": "系统与工程",
       "tags": [
         "SGLang",
@@ -20,7 +20,8 @@
         "GQA",
         "PCIe与NVLink",
         "GPU存储层级",
-        "并发监控"
+        "并发监控",
+        "显存估算"
       ],
       "headings": [
         "Q1：推理引擎（SGLang Engine）负责做什么？DP / TP / PP 的区别是什么？为什么一般 1 卡 1 引擎最快？",
@@ -28,6 +29,7 @@
         "Q3：Colocate（共置）和训推分离架构怎么选？权重怎么同步？GPU 显存和 Host RAM 里分别存什么？",
         "Q4：高并发/低并发怎么看？`full token usage`、`mamba usage`、KV Cache 满与 `#queue-req` 如何观测？",
         "Q5：SRAM、HBM/GDDR、Host RAM 三级存储如何流动？PCIe 与 NVLink 有什么区别？",
+        "Q6：如何判断给定参数量的模型能否在指定 GPU 显存与主机内存上跑 RL 训推一体？",
         "高频面试追问（大模型后训练｜字节 / 小红书 / 快手方向）"
       ],
       "path": "notes/系统与工程/2026-12-22-slime-distributed-and-memory-hierarchy.md"
