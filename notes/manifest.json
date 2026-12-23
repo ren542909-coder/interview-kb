@@ -7,6 +7,56 @@
   ],
   "notes": [
     {
+      "id": "2026-12-23-rl-weight-sync-train-infer-mismatch-and-tis",
+      "title": "RL 权重同步、训推不一致、TIS 推导与异步 PipelineRL",
+      "date": "2026-12-23",
+      "updated": "",
+      "category": "LLM",
+      "tags": [
+        "权重同步",
+        "Train-Infer Mismatch",
+        "TIS",
+        "PPO",
+        "GRPO",
+        "异步RL",
+        "PipelineRL",
+        "slime"
+      ],
+      "headings": [
+        "Q1：RL 权重同步机制（绝不走磁盘）的 4 个环节具体是什么意思？后训练算法岗需要掌握到什么程度？",
+        "Q2：`rollout_log_probs` 和“更新前训练侧得到的 `old_log_probs`”到底有什么区别？同权重同句子为什么会不等？",
+        "Q3：为什么标准 PPO 成立的隐含前提是“期望下标 `q` 必须和分母 `π_old` 是同一个分布”？",
+        "Q4：标准 PPO 公式里有 TIS 吗？TIS 是如何推导并加入 PPO 的？与 `--use-rollout-logprobs` 有何区别？",
+        "Q5：模型扩到 32B/70B 或集群扩到 32/64 卡时，同步 Colocate 为什么会卡死？如何系统 + 算法协同优化？",
+        "Q6：「放宽 `flush_cache` 周期」（PipelineRL / `--flush-cache-interval`）是什么意思？要解决什么问题？怎么解决的？",
+        "高频面试追问（大模型后训练｜字节 / 小红书 / 快手方向）"
+      ],
+      "path": "notes/LLM/2026-12-23-rl-weight-sync-train-infer-mismatch-and-tis.md"
+    },
+    {
+      "id": "2026-12-23-llm-training-memory-estimation-and-parallelism",
+      "title": "大模型训练显存手算、激活值估算与分布式切分（ZeRO / Megatron）",
+      "date": "2026-12-23",
+      "updated": "",
+      "category": "系统与工程",
+      "tags": [
+        "显存估算",
+        "ZeRO",
+        "Megatron",
+        "分布式并行",
+        "Recompute",
+        "Logits分块",
+        "后训练面试"
+      ],
+      "headings": [
+        "Q1：混合精度 AdamW 的静态显存为什么是 `16 B` 或 `18 B / 参数`？开启 ZeRO-1/2/3、Megatron `--use-distributed-optimizer` 以及 TP / PP / DP / CP 后怎么手算？（含 3 道综合例题）",
+        "Q2：激活值显存和大词表 Logits 显存如何计算？`--log-probs-chunk-size` 用在训练还是推理？",
+        "Q3：去除静态显存后，应该给动态显存留多少空间？后训练面试中 OOM 调优优先级怎么答？",
+        "高频面试追问（大模型后训练｜字节 / 小红书 / 快手方向）"
+      ],
+      "path": "notes/系统与工程/2026-12-23-llm-training-memory-estimation-and-parallelism.md"
+    },
+    {
       "id": "2026-12-22-slime-distributed-and-memory-hierarchy",
       "title": "训推一体分布式架构、Colocate 权重同步与 GPU 存储层级",
       "date": "2026-12-22",
