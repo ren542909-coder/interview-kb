@@ -8,9 +8,9 @@
   "notes": [
     {
       "id": "2026-12-24-slime-grpo-rollout",
-      "title": "slime 框架下 GRPO 的 Rollout 采样与训练数据构建全流程",
+      "title": "slime框架流程",
       "date": "2026-12-24",
-      "updated": "",
+      "updated": "2026-12-24",
       "category": "LLM",
       "tags": [
         "slime",
@@ -32,7 +32,10 @@
         "Q8. 一个回答只有一个分数，如何训练每个 token？",
         "Q9. 为什么先做组内标准化，再切分给四张训练卡？",
         "Q10. GRPO 公式中的量分别从哪里来？",
-        "Q11. 后训练算法工程师如何从实验现象定位问题？"
+        "Q11. 后训练算法工程师如何从实验现象定位问题？",
+        "Q12. Actor 和 Reference 是同一个模型吗？",
+        "Q13. 从第 100 次更新到第 101 次更新，权重和回答分别流向哪里？",
+        "Q14. 旧策略、Reference 和当前 Actor 分别参与哪一项损失？"
       ],
       "path": "notes/LLM/2026-12-24-slime-grpo-rollout.md"
     },

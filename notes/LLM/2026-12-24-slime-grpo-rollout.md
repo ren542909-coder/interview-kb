@@ -1,9 +1,12 @@
 ---
-title: slime 框架下 GRPO 的 Rollout 采样与训练数据构建全流程
+title: slime框架流程
 date: 2026-12-24
+updated: 2026-12-24
 category: LLM
 tags: [slime, GRPO, SGLang, Rollout, Reward, Megatron, Ray]
 ---
+
+## 第一节 slime 框架下 GRPO 的 Rollout 采样与训练数据构建全流程
 
 ### Q1. RolloutManager 如何组织一轮 On-policy 训练？
 
@@ -198,3 +201,53 @@ policy_loss  = -min(ratio_t × A_i, clip(ratio_t, 0.8, 1.28) × A_i)
 2. `slime/data/data_source.py` → `slime/rollout/sglang_rollout.py`，跟踪一个问题如何变成一组回答。
 3. `slime/rollout/rm_hub/if_multi_constraint.py` → `slime/data/batch_builder.py`，手算一组奖励并核对切分前的数据。
 4. `slime/backends/megatron_utils/actor.py`、`slime/utils/ppo_utils.py` 和 `slime/backends/megatron_utils/loss.py`，追踪旧概率、优势广播和策略损失。
+
+## 第二节 Actor 与 Reference 的权重如何流动
+
+### Q12. Actor 和 Reference 是同一个模型吗？
+
+**从头训练时，两者从同一份 Qwen3.5-0.8B 权重出发。每个 Megatron 训练进程复用一个模型实例，CPU 锁页内存里分别保存 `actor` 和 `ref` 两份权重。** GPU 上需要哪个角色，就把对应权重复制到同一组模型参数中。
+
+以 Run 2 为例，`--load "$LOAD"` 默认加载原始模型，`--ref-load "$MODEL"` 也指向它。初始化时，Megatron 先备份 Actor，再加载并备份 Reference，最后恢复 Actor。未设置 `--ref-update-interval`，所以 Reference 始终保留初始权重 θ₀。若从训练 checkpoint 恢复，Actor 可从已更新的权重继续训练。
+
+| 角色 | 做什么 | 权重如何变化 |
+|---|---|---|
+| SGLang 中的 Actor 推理副本 | 生成回答，记录采样概率，执行评测 | 首轮采样前及每轮训练后接收 Actor 权重 |
+| Megatron 中的 Actor | 计算损失、反向传播 | 优化器更新，随后刷新 CPU 的 `actor` 备份 |
+| Megatron 中的 Reference | 对同一批回答做前向计算，提供 KL 参考概率 | 每轮从 CPU 的 `ref` 备份恢复 θ₀ |
+
+四张卡通过 `--colocate` 共用。采样时运行四个单卡 SGLang 引擎，训练时 Megatron 使用四卡数据并行。Reference 无需单独占用一组 GPU，代价是每轮多做一次参考前向计算，并在 CPU 和 GPU 间复制权重。
+
+### Q13. 从第 100 次更新到第 101 次更新，权重和回答分别流向哪里？
+
+用 θ₁₀₀ 表示已经更新 100 次的 Actor 权重。接着第一节的例子，64 道题各生成 4 条回答，共 256 条。下表追踪其中一轮同步训练。
+
+| 阶段 | GPU 上执行的操作 | 留给下一步的结果 |
+|---|---|---|
+| ① 采样 | SGLang 用 θ₁₀₀ 生成回答，规则验证器打分 | 回答 token、`rollout_log_probs`、奖励和掩码 |
+| ② 交接显存 | SGLang 卸载，Megatron 通过 `wake_up()` 恢复 Actor | 训练端拿到同一批回答，CPU 仍保留 θ₁₀₀ 和 θ₀ |
+| ③ 参考前向 | `_switch_model("ref")` 用 θ₀ 覆盖 GPU 上的 θ₁₀₀，计算已有回答的逐 token 对数概率 | `ref_log_probs` 留在训练批次中 |
+| ④ 恢复 Actor | `_switch_model("actor")` 从 CPU 恢复 θ₁₀₀，计算优势和策略损失，结合参考概率计算 KL | 得到可反向传播的总损失 |
+| ⑤ 更新 | `optimizer.step()` 将 Actor 从 θ₁₀₀ 更新到 θ₁₀₁ | 此刻 GPU 上的 Actor 已更新，CPU 备份和推理端尚未刷新 |
+| ⑥ 备份 | `weights_backuper.backup("actor")` 将 θ₁₀₁ 复制回 CPU，训练端随后卸载 | CPU 保存 Actor θ₁₀₁ 和 Reference θ₀ |
+| ⑦ 同步 | 恢复 SGLang 权重存储，`actor_model.update_weights()` 同步 θ₁₀₁，再恢复 KV Cache | 周期评测和下一轮采样使用 θ₁₀₁ |
+
+**为什么 GPU 上的权重可以来回覆盖？** 切到 Reference 时，CPU 还保存着 Actor 的完整权重。切回 Actor 时，训练批次已经保存了 Reference 的计算结果。计算 KL 只需读取这些概率，两个模型无需同时驻留显存。
+
+**例子**　假设 SGLang 生成了 `AI changes our daily lives.`。为便于说明，假设每个单词是一个 token。在相同的题目和前缀 `AI` 下，Reference 给已生成的 `changes` 的概率为 0.30，Actor 给它的概率为 0.50。两边记录相应的对数概率，用于估计 KL。Reference 不另写一份答案，回答是否满足五词约束由规则验证器判断。
+
+### Q14. 旧策略、Reference 和当前 Actor 分别参与哪一项损失？
+
+第一节 Q10 中的策略比率和这里的 KL 项使用不同的比较对象。
+
+```text
+策略比率 = exp(log_probs - old_log_probs)
+KL 估计  = compute_approx_kl(log_probs, ref_log_probs, ...)
+Run 2 总损失 = policy_loss + 0.02 × kl_loss
+```
+
+- **旧策略**提供本轮更新前的概率，随轮次变化。满足单步复用条件时，Megatron 可直接对当前前向结果调用 `detach()` 得到旧概率，无需再常驻一份旧模型。
+- **Reference** 提供初始模型的概率。脚本中的 `--kl-coef 0` 关闭奖励中的 KL 惩罚，`--use-kl-loss` 仍会把独立 KL 项加入损失。
+- **当前 Actor** 接收梯度。即使每次更新幅度很小，多轮累积后也可能逐渐偏离固定的 Reference。
+
+**源码阅读顺序**　从 `train.py` 看采样、训练和同步顺序，再到 `slime/backends/megatron_utils/actor.py` 查找 `_switch_model` 和 `backup("actor")`。权重复制在 `slime/utils/tensor_backper.py`，KL 计算在 `slime/backends/megatron_utils/loss.py`。
