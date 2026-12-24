@@ -7,6 +7,36 @@
   ],
   "notes": [
     {
+      "id": "2026-12-24-slime-grpo-rollout",
+      "title": "slime 框架下 GRPO 的 Rollout 采样与训练数据构建全流程",
+      "date": "2026-12-24",
+      "updated": "",
+      "category": "LLM",
+      "tags": [
+        "slime",
+        "GRPO",
+        "SGLang",
+        "Rollout",
+        "Reward",
+        "Megatron",
+        "Ray"
+      ],
+      "headings": [
+        "Q1. RolloutManager 如何组织一轮 On-policy 训练？",
+        "Q2. DataSource 为什么把同一道题复制四份？",
+        "Q3. generate_rollout 如何并发收集回答？",
+        "Q4. Temperature、Top-p 如何影响有效学习信号？",
+        "Q5. SGLang",
+        "Q6. Reward Function 怎么把约束转换成分数？",
+        "Q7. BatchBuilder 如何标准化奖励？为什么惩罚可能失效？",
+        "Q8. 一个回答只有一个分数，如何训练每个 token？",
+        "Q9. 为什么先做组内标准化，再切分给四张训练卡？",
+        "Q10. GRPO 公式中的量分别从哪里来？",
+        "Q11. 后训练算法工程师如何从实验现象定位问题？"
+      ],
+      "path": "notes/LLM/2026-12-24-slime-grpo-rollout.md"
+    },
+    {
       "id": "2026-12-23-rl-weight-sync-train-infer-mismatch-and-tis",
       "title": "RL 权重同步、训推不一致、TIS 推导与异步 PipelineRL",
       "date": "2026-12-23",
