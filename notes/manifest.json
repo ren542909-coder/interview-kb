@@ -7,6 +7,27 @@
   ],
   "notes": [
     {
+      "id": "2026-12-25-dp-communication-and-distributed-optimizer",
+      "title": "DP 通信原语（All-Reduce / Reduce-Scatter / All-Gather）与分布式优化器",
+      "date": "2026-12-25",
+      "updated": "",
+      "category": "系统与工程",
+      "tags": [
+        "DP",
+        "All-Reduce",
+        "Reduce-Scatter",
+        "All-Gather",
+        "Ring All-Reduce",
+        "Megatron",
+        "Distributed Optimizer",
+        "ZeRO"
+      ],
+      "headings": [
+        "DP 是如何实现 All-Reduce、Reduce-Scatter 和 All-Gather 通信的？"
+      ],
+      "path": "notes/系统与工程/2026-12-25-dp-communication-and-distributed-optimizer.md"
+    },
+    {
       "id": "2026-12-24-slime-grpo-rollout",
       "title": "slime框架流程",
       "date": "2026-12-24",
