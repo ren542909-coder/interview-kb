@@ -94,3 +94,9 @@ python3 ~/interview-kb/scripts/build_index.py
 - 向用户反馈保存/更新的文件路径（可点击链接）、具体插入位置与本次保留的条目摘要。
 - 如果 `~/interview-kb` 已配置 git remote（如 GitHub Pages），询问是否需要 `git add / commit / push` 同步到线上供手机查看（未经确认绝不自动 push）。
 - 若修改了本 Skill 文件，需确保 `~/interview-kb/skills/notes/SKILL.md` 与 `~/.gemini/config/skills/notes/SKILL.md` 保持同步。
+
+## Git 提交邮箱隐私检查
+
+- 提交前用 `git var GIT_AUTHOR_IDENT` 和 `git var GIT_COMMITTER_IDENT` 检查实际生效的作者和提交者邮箱。本人向公开仓库提交时，两者均须使用对应 GitHub 账号的 `noreply` 地址（域名严格等于 `users.noreply.github.com`）。
+- 检查暂存改动中是否包含个人邮箱。推送前逐条检查待推送提交的作者邮箱、提交者邮箱、提交说明和文件改动，防止历史提交带入个人邮箱。
+- 发现个人邮箱或无法确认时暂停提交或推送，脱敏提示用户。不要在 Skill、日志或报告中记录真实邮箱。
