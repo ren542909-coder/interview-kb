@@ -7,6 +7,32 @@
   ],
   "notes": [
     {
+      "id": "2026-12-28-slime-verl-logging",
+      "title": "slime和verl框架的日志对比",
+      "date": "2026-12-28",
+      "updated": "",
+      "category": "系统与工程",
+      "tags": [
+        "slime",
+        "verl",
+        "TensorBoard",
+        "RL-Insight",
+        "GRPO",
+        "Megatron",
+        "SGLang",
+        "PyTorch Profiler"
+      ],
+      "headings": [
+        "Q1. slime 和 verl 分别如何配置日志？有哪些区别？",
+        "Q2. 训练和推理效率指标默认就会采集吗？",
+        "Q3. 两个框架分别提供哪些 RL 指标和性能指标？",
+        "Q4. RL-Insight 和 TensorBoard 有什么区别？",
+        "Q5. 如何对 Rollout、训练和通信进行精细化分析？",
+        "Q6. 如何根据实际日志判断强化学习训练的效率瓶颈？"
+      ],
+      "path": "notes/系统与工程/2026-12-28-slime-verl-logging.md"
+    },
+    {
       "id": "2026-12-26-megatron-distributed-optimizer-vs-fsdp2",
       "title": "Megatron Distributed Optimizer 与 FSDP2 的并行策略对比",
       "date": "2026-12-26",
