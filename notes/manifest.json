@@ -7,6 +7,30 @@
   ],
   "notes": [
     {
+      "id": "2026-12-28-slime-verl-scheduling",
+      "title": "slime和verl调度方式对比",
+      "date": "2026-12-28",
+      "updated": "",
+      "category": "系统与工程",
+      "tags": [
+        "slime",
+        "verl",
+        "Trainer",
+        "Partial Rollout",
+        "GRPO",
+        "异步强化学习"
+      ],
+      "headings": [
+        "Q1. verl 有哪些 Trainer？它们分别负责什么？",
+        "Q2. get_trainer_cls() 如何根据配置选择 Trainer？",
+        "Q3. 为什么 PPOTrainerSync 只有几十行，却能完成整个训练？",
+        "Q4. 三种模式的执行顺序如何？Partial Rollout 为什么能减少等待？",
+        "Q5. 这三种模式分别对应 slime 中的什么？两个框架如何指定？",
+        "Q6. 为什么 rollout.mode=async，整体训练仍然是 sync？"
+      ],
+      "path": "notes/系统与工程/2026-12-28-slime-verl-scheduling.md"
+    },
+    {
       "id": "2026-12-28-slime-verl-logging",
       "title": "slime和verl框架的日志对比",
       "date": "2026-12-28",
