@@ -7,6 +7,34 @@
   ],
   "notes": [
     {
+      "id": "2026-12-29-slime-verl-rollout-polling",
+      "title": "实践中slime和verl是否轮询的对比",
+      "date": "2026-12-29",
+      "updated": "",
+      "category": "系统与工程",
+      "tags": [
+        "slime",
+        "verl",
+        "GRPO",
+        "Rollout",
+        "轮询",
+        "事件驱动",
+        "TransferQueue",
+        "Partial Rollout",
+        "性能优化"
+      ],
+      "headings": [
+        "Q1. verl 中的 poll_interval 是什么？为什么降低轮询间隔能够提高训练效率？",
+        "Q2. slime 没有固定时间轮询，如何判断 Rollout 已经完成？",
+        "Q3. 为什么 verl 采用轮询，而 slime 采用事件驱动？两种机制有什么区别？",
+        "Q4. 什么是数据生产与消费解耦？为什么 verl 要引入 TransferQueue？",
+        "Q5. slime 没有采用相同的 TransferQueue 架构，为什么也能实现 Partial Rollout？",
+        "Q6. 在实际 GRPO 训练中，如何通过日志和源码发现并优化轮询等待问题？",
+        "面试追问与答题要点"
+      ],
+      "path": "notes/系统与工程/2026-12-29-slime-verl-rollout-polling.md"
+    },
+    {
       "id": "2026-12-28-slime-verl-scheduling",
       "title": "slime和verl调度方式对比",
       "date": "2026-12-28",
