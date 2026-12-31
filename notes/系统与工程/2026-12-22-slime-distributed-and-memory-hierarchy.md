@@ -1,9 +1,9 @@
 ---
 title: 训推一体分布式架构、Colocate 权重同步与 GPU 存储层级
 date: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-31
 category: 系统与工程
-tags: [SGLang, Megatron, Colocate, 权重同步, GQA, PCIe与NVLink, GPU存储层级, 并发监控, 显存估算]
+tags: [SGLang, Megatron, Colocate, 权重同步, GQA, PCIe与NVLink, GPU存储层级, 并发监控, 显存估算, verl, vLLM, Offload]
 ---
 
 ### Q1：推理引擎（SGLang Engine）负责做什么？DP / TP / PP 的区别是什么？为什么一般 1 卡 1 引擎最快？
@@ -115,6 +115,51 @@ tags: [SGLang, Megatron, Colocate, 权重同步, GQA, PCIe与NVLink, GPU存储�
 
 ---
 
+### Q7：`ROLLOUT_GPU_MEM_UTIL`（vLLM `gpu_memory_utilization`）是做什么的？为什么 Colocate 开启 Offload 后才能放开到 `0.5~0.6`？
+- **要点**：
+  - **参数映射与核心作用**：`verl` 启动脚本中的 `ROLLOUT_GPU_MEM_UTIL` 直接透传给 `actor_rollout_ref.rollout.gpu_memory_utilization`，用于限定 **vLLM 最多可占用单张 GPU 总显存的比例**（按**整卡总显存**计算，而非当前剩余显存）。
+  - **KV Cache 显存池预分配公式**：vLLM 初始化 profiling 时加载权重、估算峰值激活与 CUDA Graph 开销，然后把剩余额度**一次性预分配**为 PagedAttention 的 KV Cache block 池：
+    $$\text{KV Cache 池} = (\text{单卡总显存} \times \text{gpu\_memory\_utilization}) - \text{模型权重} - \text{推理峰值激活/CUDA Graph 开销}$$
+  - **为什么开了 `param_offload + optimizer_offload`（`RESIDENT=0`）才能放开到 `0.5~0.6`**：
+    - **不开 offload（`RESIDENT=1` 常驻模式）**：Rollout 期间 FSDP2 Actor 的权重、梯度、AdamW 状态与 Ref 模型依然常驻 GPU，挤占大量显存；此时若把 `gpu_memory_utilization` 设高会直接 OOM，只能被迫压到 ~`0.3`，导致 KV Cache 空间极小。
+    - **开启 `param_offload=True + optimizer_offload=True`（`RESIDENT=0`）**：进入 Rollout 前训练状态被卸载到主机内存（Host RAM），GPU 显存腾空，vLLM 可安全吃到 `0.5~0.6`；Rollout 结束后 `PPOTrainerSync.on_sample_end()` 调用 `sleep_replicas()` 释放权重与 KV Cache，再把显存交还给 FSDP2 训练。
+  - **设太低 / 设太高的边界后果**：
+    - **设太低（如 `0.3`）**：扣除权重后 KV Cache 池过小，长回复（如 `2048` tokens）高并发时易耗尽 block，触发排队或 **Preemption（抢占：Swap 换出或 Recompute 重算）**，拖慢 Rollout 吞吐；
+    - **设太高（如纯推理常用的 `0.85~0.9`）**：Colocate 下同卡仍需给 PyTorch/CUDA Context、未 offload 的 Ref 分片、NCCL 缓冲、显存碎片及 `update_weights` 临时通信 bucket 留余量，拉太满极易 OOM，通常控在 `0.5~0.65` 后按实测余量微调。
+- **例子**：
+  - **4B 模型在 `4×A800-40GB + 128 GB RAM + PHB`（`GEN_TP=1, FSDP_SIZE=4`）上算账**：
+    - BF16 下 4B 权重约 `8 GB`（`4B × 2 B`），开启 `param_offload + optimizer_offload`（128 GB RAM 轻松装下 ~`64 GB` 训练状态）；
+    - 设 `ROLLOUT_GPU_MEM_UTIL = 0.5 ~ 0.6`，vLLM 单卡总预算为 `40 GB × (0.5 ~ 0.6) = 20 ~ 24 GB`；
+    - 扣除 `8 GB` 权重后剩约 `12–16 GB`（再扣 `1–2 GB` 激活/CUDA Graph 后实际可用约 `10–14 GB` KV Cache），同时为 Ref 分片（~`2 GB`）和框架开销留足安全余量；
+    - 相比之下，若不开 offload，训练常驻 ~`18–20 GB`（`16 GB` Actor 分片 + `2 GB` Ref）已占半张卡，vLLM 被迫压到 `0.3`（`12 GB` 总预算 − `8 GB` 权重 ≈ 仅剩 `3–4 GB` KV Cache），长序列并发会明显受限。
+- **衔接点**：
+  - 承接本篇 `Q6` 的三张显存账本，专门细化推理侧 KV 池配额与 Colocate Offload 之间的联动权衡。
+
+---
+
+### Q8：`slime` 框架中有对应参数吗？与 vLLM 的口径差异及 `verl` / `slime` 显存配置如何对照？
+- **要点**：
+  - **对应参数**：`slime`（推理后端为 SGLang）中对应的参数是 **`--sglang-mem-fraction-static`**，经 `slime/backends/sglang_utils/sglang_engine.py` 透传给 SGLang 的 `mem_fraction_static`。
+  - **vLLM vs SGLang 显存配额的口径差异**：
+    - **vLLM `gpu_memory_utilization`**：约束的是 **模型权重 + KV Cache 池 + 推理激活/CUDA Graph** 的**总上限**；
+    - **SGLang `mem_fraction_static`**：只约束 **静态显存 = 模型权重 + KV Cache / 状态池** 占整卡总显存的比例，**不含**前向激活与 CUDA Graph 等动态显存（后者走剩余的 `1 - mem_fraction_static`）。因此相同数值（如都设 `0.5`）下，SGLang 实际峰值显存往往略高于 vLLM。
+  - **Colocate Offload 默认行为差异**：`slime` 一旦开启 `--colocate`（见 `slime/utils/arguments.py`），自动等价于同时启用 `--offload-train` + `--offload-rollout`（除非显式 `--no-offload-train`）；而 `verl` 将 `param_offload`、`optimizer_offload` 独立暴露，可按模型大小灵活切换常驻（`RESIDENT=1`，如 0.8B）或卸载（`RESIDENT=0`，如 4B）。
+- **例子**：
+  - **此前 `slime` 脚本配置**：`scripts/run-qwen3.5-0.8B-if.sh` 与 `scripts/run-qwen3.5-0.8B.sh` 中均设置了 `--rollout-num-gpus-per-engine 1 --sglang-mem-fraction-static 0.5`。
+  - **`verl` (FSDP2 + vLLM) 与 `slime` (Megatron + SGLang) 显存/并行配置对照**：
+
+| 配置项 | `verl` (FSDP2 + vLLM) | `slime` (Megatron + SGLang) |
+|---|---|---|
+| **推理显存上限** | `actor_rollout_ref.rollout.gpu_memory_utilization` | `--sglang-mem-fraction-static` |
+| **训推共置 + Offload** | 默认 colocate；通过 `param_offload` / `optimizer_offload` 手动开关（`RESIDENT=0/1`） | 开 `--colocate` 自动等价于 `--offload-train` + `--offload-rollout` |
+| **单推理副本卡数（TP）** | `rollout.tensor_model_parallel_size=1`（`GEN_TP=1`） | `--rollout-num-gpus-per-engine 1` |
+| **训练动态打包预算** | `actor.use_dynamic_bsz=True` + `ppo_max_token_len_per_gpu` | `--use-dynamic-batch-size` + `--max-tokens-per-gpu` |
+
+- **衔接点**：
+  - 本节聚焦**显存配额、Offload 与动态打包参数映射**；关于两个框架的同步/异步 Trainer 调度参数对照，见同目录 `2026-12-28-slime-verl-scheduling.md` 的 `Q5`。
+
+---
+
 ### 高频面试追问（大模型后训练｜字节 / 小红书 / 快手方向）
 1. **`[面经高频]` 在强化学习（PPO/GRPO）训推一体架构中，权重如何从训练侧（Megatron/FSDP）同步到推理侧（SGLang/vLLM）？遇到过什么坑？**
    - **答题抓手**：绝不落盘，分桶 Resharding 对齐命名与 TP/PP 切分 → Colocate 走 CUDA IPC 零拷贝直传、分离架构走专用 NCCL 组广播 → 同步前必须 `pause` + `flush_cache` 清旧 KV → 用 `train_rollout_logprob_abs_diff`（正常 `~0.01–0.02`）与 `--check-weight-update-equal` 验证无静默错位。
@@ -130,3 +175,9 @@ tags: [SGLang, Megatron, Colocate, 权重同步, GQA, PCIe与NVLink, GPU存储�
    - **答题抓手**：分布式优化器/ZeRO-1·2 沿 DP 切分优化器状态（`12P/N`）和梯度，通信为每步一次 Reduce-Scatter / All-Gather，对低带宽 PCIe 友好；TP 切单层矩阵乘法（权重与激活同步减半），但每层前反向都要高频 AllReduce，强依赖 NVLink。因此 PCIe 4 卡跑 4B 优先 `TP=1, DP=4 + 分布式优化器`，单卡仍爆再退到 `TP=2, DP=2`。
 7. **`[延伸追问]` 为什么很多教程说混合精度静态显存是 `16P`，而实操 Megatron / `slime` 中常按 `18P` 算？GRPO 的 Ref 模型为什么不用再乘一份 `18P`？**
    - **答题抓手**：差别在梯度精度——BF16 梯度占 `2P`（`2 + 2 + 12 = 16P`），而 Megatron/slime 开启 `--accumulate-allreduce-grads-in-fp32` 时 FP32 梯度占 `4P`（`2 + 4 + 12 = 18P`）；GRPO 的 Ref 模型全程冻结只做前向算 `ref_log_probs`，无梯度和优化器状态，且在 `slime` 中按需切换加载，仅占 `2P` 权重开销。
+8. **`[面经高频]` Colocate（训推共置）下，为什么不能像纯推理那样把 vLLM 的 `gpu_memory_utilization` 设到 `0.9`？配合 `offload` 与 `sleep` 显存如何交替腾挪？**
+   - **答题抓手**：`gpu_memory_utilization` 按整卡总显存切静态配额；Colocate 同卡还需预留 PyTorch/CUDA Context、常驻 Ref 分片、NCCL 缓冲、显存碎片及 `update_weights` 临时通信 bucket，设 `0.9` 必炸。需用分时复用：Rollout 前把 FSDP2 参数/优化器 offload 到 Host RAM，把 vLLM 放到 `0.5~0.6`（如 4B×40GB 给 8 GB 权重 + ~12–16 GB KV Cache）；Rollout 后调 `sleep_replicas()` 释放权重与 KV Cache，再 onload 训练状态算反向传播。
+9. **`[延伸追问]` vLLM 的 `gpu_memory_utilization` 与 SGLang 的 `mem_fraction_static` 口径有什么区别？为什么相同数值下 SGLang 实际峰值显存往往略高？**
+   - **答题抓手**：vLLM 的 `gpu_memory_utilization` 是**权重 + KV Cache + 推理激活/CUDA Graph**的总上限；SGLang 的 `mem_fraction_static` 只框定**权重 + KV/状态池**的静态显存，不含运行时激活和 CUDA Graph（走剩余 `1 - mem_fraction_static`）。因此同设为 `0.5` 时，SGLang 静态池之后还会叠加动态显存，实测总峰值略高，Colocate 下留余量要更谨慎。
+10. **`[面经高频]` 如果 `gpu_memory_utilization` 设太低导致 KV Cache 不足，推理引擎触发的 Preemption（Swap vs Recompute）是什么，对 GRPO Rollout 耗时有什么影响？**
+    - **答题抓手**：PagedAttention block 耗尽时，引擎会强制抢占部分正在解码的序列释放 KV block，方式分 **Swap**（把 KV 经 PCIe 换出到 Host RAM 再换回）和 **Recompute**（直接丢弃 KV，后续重新 Prefill）。GRPO 单 prompt 采样多条长回复（如 `n=4, L=2048`），频繁抢占会造成严重的 PCIe 抖动或重复 Prefill 算力浪费，拖长长尾序列延迟并直接拉慢单步 Rollout。
