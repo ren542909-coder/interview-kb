@@ -7,6 +7,40 @@
   ],
   "notes": [
     {
+      "id": "2026-12-31-judge-reward-modeling",
+      "title": "大模型后训练中的 Judge、Reward Hacking 与 Reward Modeling",
+      "date": "2026-12-31",
+      "updated": "",
+      "category": "LLM",
+      "tags": [
+        "Judge",
+        "Reward Modeling",
+        "Reward Hacking",
+        "GRPO",
+        "Advantage",
+        "Distribution Shift",
+        "Online RM",
+        "IFBench"
+      ],
+      "headings": [
+        "Q1　规则式、判别式、生成式 Judge 分别怎么评价回答？",
+        "Q2　判别式 RM 怎么训练？为什么 Bradley–Terry Loss 只看分差？",
+        "Q3　生成式 Judge 必须生成长篇理由吗？怎样用 Yes/No 打分？",
+        "Q4　什么是 Reward Hacking？三类 Judge 为什么都会被利用？",
+        "Q5　极短回复护栏怎样生效？为什么 GRPO 会放大奖励漏洞？",
+        "Q6　为什么整组乘 0.1 或减 1，Advantage 都没变？手算一次",
+        "Q7　如果同组全是作弊回复，怎样避免继续强化它们？",
+        "Q8　RM 在验证集上有 95% 准确率，为什么还会被 Actor 利用？",
+        "Q9　分布偏移、Reward Hacking 和奖励过度优化有什么区别？",
+        "Q10　强化学习过程中，如何判断 Judge 是否依然可靠？",
+        "Q11　分布偏移后，什么时候更新 RM？怎样更新才不遗忘？",
+        "Q12　如何用 slime 和 verl 实验做 Reward Audit，再设计混合奖励？",
+        "Q13　后训练算法工程师应掌握到什么程度？",
+        "面试题收集｜30 题与参考答案"
+      ],
+      "path": "notes/LLM/2026-12-31-judge-reward-modeling.md"
+    },
+    {
       "id": "2026-12-29-slime-verl-rollout-polling",
       "title": "实践中slime和verl是否轮询的对比",
       "date": "2026-12-29",
