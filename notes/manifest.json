@@ -102,6 +102,41 @@
       "path": "notes/系统与工程/2026-12-29-slime-verl-rollout-polling.md"
     },
     {
+      "id": "2026-12-26-megatron-distributed-optimizer-vs-fsdp2",
+      "title": "Megatron Distributed Optimizer 与 FSDP2 的并行策略对比",
+      "date": "2026-12-26",
+      "updated": "2026-12-29",
+      "category": "系统与工程",
+      "tags": [
+        "Megatron",
+        "Distributed Optimizer",
+        "FSDP2",
+        "DDP",
+        "ZeRO",
+        "All-Gather",
+        "Reduce-Scatter",
+        "verl",
+        "slime",
+        "混合精度",
+        "BF16",
+        "Torch Profiler"
+      ],
+      "headings": [
+        "Q1. Megatron 和 FSDP2 是同一个层级吗？在强化学习中分别负责什么？",
+        "Q2. FSDP_SIZE 为 1、2、4 分别代表什么？Device Mesh 如何划分？",
+        "Q3. FSDP_SIZE=1 和普通 DDP 有什么区别？为什么不直接使用 DDP？",
+        "Q4. FSDP2 底层怎么同步梯度？S = 1 真的调用 All-Reduce 吗？",
+        "Q5. Megatron Distributed Optimizer 和 FSDP_SIZE=4 都用 Reduce-Scatter 和 All-Gather，差别在哪？",
+        "Q6. 为什么四卡 A100 上训练 0.8B 时 FSDP_SIZE=1 更快？",
+        "Q7. 权重精度、计算精度和梯度精度为什么可以不同？",
+        "Q8. 这次 verl 实验里，Actor、Reference 和 Rollout 各用什么精度？",
+        "Q9. Reference 没有梯度，为什么默认仍存 FP32？",
+        "Q10. Reference 改用 BF16 后，怎样判断加速来自哪里？",
+        "公开面经与答题示例"
+      ],
+      "path": "notes/系统与工程/2026-12-26-megatron-distributed-optimizer-vs-fsdp2.md"
+    },
+    {
       "id": "2026-12-28-slime-verl-scheduling",
       "title": "slime和verl调度方式对比",
       "date": "2026-12-28",
@@ -150,33 +185,6 @@
         "Q6. 如何根据实际日志判断强化学习训练的效率瓶颈？"
       ],
       "path": "notes/系统与工程/2026-12-28-slime-verl-logging.md"
-    },
-    {
-      "id": "2026-12-26-megatron-distributed-optimizer-vs-fsdp2",
-      "title": "Megatron Distributed Optimizer 与 FSDP2 的并行策略对比",
-      "date": "2026-12-26",
-      "updated": "",
-      "category": "系统与工程",
-      "tags": [
-        "Megatron",
-        "Distributed Optimizer",
-        "FSDP2",
-        "DDP",
-        "ZeRO",
-        "All-Gather",
-        "Reduce-Scatter",
-        "verl",
-        "slime"
-      ],
-      "headings": [
-        "Q1. Megatron 和 FSDP2 是同一个层级吗？在强化学习中分别负责什么？",
-        "Q2. FSDP_SIZE 为 1、2、4 分别代表什么？Device Mesh 如何划分？",
-        "Q3. FSDP_SIZE=1 和普通 DDP 有什么区别？为什么不直接使用 DDP？",
-        "Q4. FSDP2 底层怎么同步梯度？S = 1 真的调用 All-Reduce 吗？",
-        "Q5. Megatron Distributed Optimizer 和 FSDP_SIZE=4 都用 Reduce-Scatter 和 All-Gather，差别在哪？",
-        "Q6. 为什么四卡 A100 上训练 0.8B 时 FSDP_SIZE=1 更快？"
-      ],
-      "path": "notes/系统与工程/2026-12-26-megatron-distributed-optimizer-vs-fsdp2.md"
     },
     {
       "id": "2026-12-25-dp-communication-and-distributed-optimizer",
@@ -507,6 +515,5 @@
       ],
       "path": "notes/LLM/2026-12-08-chat-template.md"
     }
-  ],
-  "generated_at": null
+  ]
 }

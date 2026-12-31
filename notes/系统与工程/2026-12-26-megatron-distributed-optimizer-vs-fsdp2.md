@@ -1,8 +1,9 @@
 ---
 title: Megatron Distributed Optimizer 与 FSDP2 的并行策略对比
 date: 2026-12-26
+updated: 2026-12-29
 category: 系统与工程
-tags: [Megatron, Distributed Optimizer, FSDP2, DDP, ZeRO, All-Gather, Reduce-Scatter, verl, slime]
+tags: [Megatron, Distributed Optimizer, FSDP2, DDP, ZeRO, All-Gather, Reduce-Scatter, verl, slime, 混合精度, BF16, Torch Profiler]
 ---
 
 **判断一种并行策略，先问两个问题：每张卡平时保留哪些状态？计算时缺少的参数，什么时候从其他卡收集？** 这两个问题能解释为什么同样使用 Reduce-Scatter 和 All-Gather，训练速度与显存占用却不同。
@@ -136,3 +137,58 @@ FSDP2，S = 4（按模块示意）
 **如何解读**：S = 1 多用了约 7.10 GiB，步耗时降低约 14.2%，主要节省在 Actor 更新。通信 kernel 也能让 GPU 显示忙碌，因此选配置优先看步耗时和有效吞吐。每组只有 3 个预热后样本，平均回复长度分别为 553 和 534 tokens，未用 profiler 拆解通信耗时。
 
 正式训练将 S = 1 的动态预算提高到 16,384 tokens/GPU，400 步平均 21.08 秒/步（含保存，不含另计的评测）。这是已测配置中的选择，不能据此推断普通 DDP 或 Megatron 在相同硬件下的速度排名。
+
+### Q7. 权重精度、计算精度和梯度精度为什么可以不同？
+
+- **要点**：权重存储精度决定一个参数平时占多少字节。计算精度决定算子执行时用什么格式。梯度精度还要分清反向产生、跨卡归约、交给优化器这几个时刻。仅看 `dtype=bf16` 无法推断所有张量的类型。
+- **例子**：假设权重是 1.0，一次更新要减去 0.0001。结果 0.9999 写回 BF16 时会舍入到 1.0。保留 FP32 主权重能让多次微小更新累积起来，即使前向临时转换为 BF16，下一步更新也从更精确的原值开始。
+
+| 格式 | 每个数 | 符号 / 指数 / 尾数位 | 如何理解 |
+|---|---:|---|---|
+| FP32 | 4 B | 1 / 8 / 23 | 在 1 附近能分辨更小的变化 |
+| FP16 | 2 B | 1 / 5 / 10 | 同量级下比 BF16 保留更多有效位 |
+| BF16 | 2 B | 1 / 8 / 7 | 指数范围接近 FP32，比 FP16 覆盖的数值范围更大 |
+
+### Q8. 这次 verl 实验里，Actor、Reference 和 Rollout 各用什么精度？
+
+- **要点**：同样叫“推理”，vLLM 逐 token 生成新回复，Actor 和 Reference 还要分别给已有回复计算概率。后两者走训练后端的前向路径。
+- **例子**：对已经生成的 `The answer is 2.`，Actor 重算更新前的 `old_log_probs`，Reference 给出 `ref_log_prob` 用于 KL。Actor 在随后训练前向中计算带梯度的当前策略概率。
+
+| 角色 | 原始参数 | 主要计算 | 如何更新 |
+|---|---|---|---|
+| Actor（FSDP2） | FP32 | BF16 混合精度 | AdamW 更新原始参数 |
+| Reference（Run 2） | FP32 | BF16 混合精度 | 冻结，只做前向 |
+| Reference（后续 BF16 短测） | BF16 | BF16 混合精度 | 冻结，只做前向 |
+| Rollout（vLLM） | BF16 配置 | BF16 为主 | 从 Actor 同步权重 |
+
+表中列的是配置与源码对应的主要精度。个别算子或张量可保留更高精度。
+
+### Q9. Reference 没有梯度，为什么默认仍存 FP32？
+
+- **要点**：是否求梯度与用几位表示参数是独立设置。冻结省去了梯度和优化器状态，权重本身仍要占空间。
+- **例子**：`torch.tensor([1.0], dtype=torch.float32, requires_grad=False)` 的元素仍占 4 B，且不跟踪梯度。换成 `torch.bfloat16` 才变为 2 B。
+
+这版 verl 的 [dp_ref.yaml](https://github.com/verl-project/verl/blob/2379abf57dd01fb33583f7611574a8ad65153d3b/verl/trainer/config/ref/dp_ref.yaml#L7-L20) 继承 [FSDP 的 model_dtype: fp32](https://github.com/verl-project/verl/blob/2379abf57dd01fb33583f7611574a8ad65153d3b/verl/trainer/config/engine/fsdp.yaml#L32-L33)，并设置 `forward_only=True`。[模型加载代码](https://github.com/verl-project/verl/blob/2379abf57dd01fb33583f7611574a8ad65153d3b/verl/workers/engine/fsdp/transformer_impl.py#L282-L288) 只有在 `model_dtype is None` 时才按是否训练选择默认精度。这里已拿到 FP32，因此不会走只前向时选 BF16 的分支。
+
+### Q10. Reference 改用 BF16 后，怎样判断加速来自哪里？
+
+- **要点**：C → D 只改冻结模型的 `actor_rollout_ref.ref.fsdp_config.model_dtype=bf16`。原先前向已经使用 BF16 混合精度。以 0.8B 参数粗算，原始权重从 3.2 GB 降到 1.6 GB，可能减少数据传输和精度转换开销。
+- **例子**：12 月 29 日四卡 A100 短测，每组 11 步，去掉首步和第 4 步 Profiler 采集。C 和 D 均设置轮询 0.05 秒、Reference 预算 32,768 tokens/卡。仅改精度后，Reference 平均耗时从 3.20 秒降到 2.19 秒，平均回复从 658 增至 708 tokens。另一次 D 配置复测为 2.22 秒。
+
+A 是原配置，D 采用较短轮询间隔、更大 Reference 预算和 BF16，F 复测 D。A、D 单步 trace 中 HtoD 拷贝累计时间从 415.8 ms 降到 137.5 ms。两组还改了轮询间隔和 Reference 预算，不能把这项差额全归给 BF16。A 对比 D、F 合并后，每卡吞吐从 2,327 提到 2,626 tokens/s（约 +12.8%），平均步耗时从 23.95 降到 23.06 秒（约 −3.7%）。短测没有验证 400 步后的 KL 和 IFBench 表现。
+
+### 公开面经与答题示例
+
+以下为牛客用户自述的面试经历，问题按原帖转述，答案是结合上文整理的推导。原帖不等同于企业官方题库。
+
+**[百度大模型暑期实习一面，第 9 题](https://www.nowcoder.com/feed/main/detail/8b73da84c5c94c3b9c8e32e5b2376500)** · BF16 和 FP16 如何取舍？
+
+- 两者都占 2 B。BF16 给指数更多位，遇到很大或很小的数时更不容易溢出或下溢。FP16 在相同数量级上保留更多有效位。以 1.0 为例，向上相邻的 BF16 数相差约 0.00781，FP16 相差约 0.000977。
+
+**[小红书大模型算法实习三面，第 2–4 题](https://www.nowcoder.com/feed/main/detail/4dc64eb2833849299e7650f255da9632)** · 面试官把 7B 全参微调、FP16 与 BF16 的区别、AdamW 状态放在一起问。
+
+- 答这组问题时，先区分计算参数和用于更新的原始参数。以本次 Actor 为例，前向按 BF16 混合精度计算，AdamW 更新的是 FP32 参数。仅凭“开了 BF16”不能断定 AdamW 的两个矩也用 BF16。
+
+**[腾讯 WXG 大模型算法暑期实习，第 2 题](https://www.nowcoder.com/feed/main/detail/8a9a4c7bd9ef4a22982b30874339c926?sourceSSR=dynamic)** · 帖主回忆面试要求比较 BF16、FP16 和 FP32，并进行计算。原帖未给出具体算式。
+
+- **自拟算例**：把 0.123456789 保存为这三种格式，最近的可表示值分别约为 0.123535156、0.123474121、0.123456791。将已经舍入的 BF16 值转回 FP32，只能精确保存 0.12353515625，无法恢复原数丢失的低位。
